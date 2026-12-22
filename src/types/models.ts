@@ -21,11 +21,13 @@ export interface Trip {
   id: string;
   name: string;
   color: string;
+  /** 行程出发时间（如 "09:00"） */
+  startTime?: string;
   createdAt: number;
 }
 
 /** POI 来源 */
-export type PoiSource = 'amap_search' | 'manual_pin' | 'demo';
+export type PoiSource = 'amap_search' | 'manual_pin' | 'demo' | 'import';
 
 /** 永久保存的目标点 */
 export interface SavedPoi {
@@ -44,11 +46,19 @@ export interface SavedPoi {
   note: string;
   /** 存于 blobAdapter photos 目录的文件名（或 Web photoBlobs 的 key） */
   photoRefs: string[];
+  /** 高德扩展详情 */
+  tel?: string;
+  businessHours?: string;
+  rating?: string;
+  remotePhotos?: string[];
+  /** 行程时间轴字段 */
+  stayMinutes?: number;
+  closeTime?: string;
   createdAt: number;
 }
 
 /** 路径规划模式 */
-export type RouteMode = 'driving' | 'walking' | 'bicycling';
+export type RouteMode = 'driving' | 'transit' | 'walking' | 'bicycling';
 
 /** 单个转向指引步骤 */
 export interface RouteStep {
@@ -57,6 +67,8 @@ export interface RouteStep {
   distanceM: number;
   durationS: number;
   action?: string;
+  /** 该步骤终点坐标（WGS-84），用于导航时精确计算距下个转向点距离 */
+  endCoordWgs84?: [number, number];
 }
 
 /** 两个相邻目标点之间的一段路网规划 */
@@ -68,9 +80,23 @@ export interface RouteSegment {
   /** WGS-84 折线坐标序列 [[lon, lat], ...] */
   polylineWgs84: [number, number][];
   steps: RouteStep[];
+  /** 公交地铁摘要（仅 transit 模式） */
+  transitSummary?: string;
 }
 
-/** 离线缓存的多点路径规划结果 */
+/** 单点路径规划的多方案选项摘要 */
+export interface RouteOptionSummary {
+  id: string;
+  label: string;
+  distanceM: number;
+  durationS: number;
+  costYuan?: number;
+  walkingDistanceM?: number;
+  transitSummary?: string;
+  segments: RouteSegment[];
+}
+
+/** 离线缓存的路径规划结果 */
 export interface CachedRoute {
   id: string;
   tripId: string;
@@ -79,6 +105,9 @@ export interface CachedRoute {
   totalDistanceM: number;
   totalDurationS: number;
   segments: RouteSegment[];
+  isSinglePoint?: boolean;
+  transitSummary?: string;
+  alternatives?: RouteOptionSummary[];
   updatedAt: number;
 }
 
@@ -108,11 +137,12 @@ export interface WmtsLayerParams {
   style?: string;
   tileMatrixSet: string;
   format?: string;
-  /** 可选的子域列表，如 ['0','1','2','3','4','5','6','7'] */
   subdomains?: string[];
-  /** 可选 Capabilities 地址（仅用于展示/溯源） */
   capabilitiesUrl?: string;
 }
+
+/** 离线批量下载合规策略 */
+export type DownloadPolicy = 'standard' | 'restricted';
 
 /** 图层配置 */
 export interface LayerConfig {
@@ -120,28 +150,26 @@ export interface LayerConfig {
   name: string;
   role: 'base' | 'overlay';
   protocol: 'xyz' | 'wmts';
-  /** URL 模板：XYZ 使用 {z}/{x}/{y}，WMTS 可使用 {z}/{x}/{y}/{tk}/{s} */
   url: string;
   wmtsParams?: WmtsLayerParams;
   datum: DatumType;
   visible: boolean;
   opacity: number;
   builtin: boolean;
-  /** 瓦片文件扩展名（用于离线存储路径），如 png / jpg */
   tileExt?: string;
   attribution?: string;
-  /** 是否依赖天地图 Token 才能访问 */
   requiresTiandituToken?: boolean;
-  /** 单张瓦片估算平均大小 (KB) */
   avgTileKb?: number;
   maxZoom?: number;
+  downloadPolicy?: DownloadPolicy;
+  policyNote?: string;
 }
 
 /** 文件存放位置模式 */
 export type StorageLocationMode = 'app_data' | 'documents' | 'custom_dir';
 
-/** 网络与缓存模式 */
-export type NetworkMode = 'hybrid' | 'offline' | 'online';
+/** 网络与缓存模式（v2 简化为自动 / 仅离线两档） */
+export type NetworkMode = 'auto' | 'offline';
 
 /** 应用全局设置 */
 export interface AppSettings {
@@ -150,12 +178,14 @@ export interface AppSettings {
   networkMode: NetworkMode;
   autoCacheViewedTiles: boolean;
   storageLocationMode: StorageLocationMode;
-  /** 自定义存储子目录或用户选定的文件夹名称 */
   customStoragePath: string;
-  /** 导出时默认包含路线 */
   exportIncludeRoutes: boolean;
-  /** 是否在地图上显示所有行程点（false 时仅显示当前行程） */
-  showAllTripsOnMap: boolean;
+  /** v2 新手引导完成标记 */
+  onboardingCompleted: boolean;
+  /** 永久保存 POI 在地图上完整高亮浮现的缩放级别阈值 */
+  poiRevealZoom: number;
+  /** 搜索历史（本地持久化） */
+  searchHistory: string[];
 }
 
 /** 高德 POI 搜索候选项（已转 WGS-84） */
@@ -168,6 +198,20 @@ export interface SearchPoiCandidate {
   lonWgs84: number;
   latWgs84: number;
   rawGcj02: CoordinateGcj02;
+  tel?: string;
+  businessHours?: string;
+  rating?: string;
+  remotePhotos?: string[];
+}
+
+/** 高德输入联想候选项 */
+export interface InputTipCandidate {
+  id: string;
+  name: string;
+  district: string;
+  address: string;
+  location?: CoordinateWgs84;
+  rawGcj02?: CoordinateGcj02;
 }
 
 /** 当前 GPS 定位信息 */
@@ -182,5 +226,39 @@ export interface GpsPosition {
 /** 导出格式 */
 export type ExportFormat = 'geojson' | 'shapefile' | 'kml' | 'csv';
 
-/** 右侧/抽屉主标签页 */
+/** 悬浮面板主标签页 */
 export type ActiveTab = 'trip' | 'layers' | 'offline' | 'export' | 'settings';
+
+/** 确认弹窗配置 */
+export interface ConfirmDialogState {
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void | Promise<void>;
+}
+
+/** 单点“到这去”预览状态 */
+export interface SingleRoutePreviewState {
+  destPoiId: string;
+  destName: string;
+  destCoord: CoordinateWgs84;
+  originCoord: CoordinateWgs84;
+  mode: RouteMode;
+  options: RouteOptionSummary[];
+  selectedOptionId: string;
+  loading: boolean;
+  error?: string;
+}
+
+/** 纯应用内实时导航会话状态 */
+export interface ActiveNavigationSession {
+  route: CachedRoute;
+  destPoiId?: string;
+  destName: string;
+  destCoord: CoordinateWgs84;
+  followGps: boolean;
+  simulating: boolean;
+  startedAt: number;
+}

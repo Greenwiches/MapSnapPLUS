@@ -12,7 +12,17 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    chunkSizeWarningLimit: 1200,
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes('node_modules/ol/')) return 'ol';
+          if (id.includes('node_modules/jszip/')) return 'jszip';
+          if (id.includes('node_modules/dexie/')) return 'dexie';
+          if (id.includes('node_modules/lucide-react/')) return 'lucide';
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

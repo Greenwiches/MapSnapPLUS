@@ -2,7 +2,9 @@ import { gcj02ToWgs84, wgs84ToGcj02 } from '../geo/crs';
 import type {
   CachedRoute,
   CoordinateWgs84,
+  InputTipCandidate,
   RouteMode,
+  RouteOptionSummary,
   RouteSegment,
   RouteStep,
   SavedPoi,
@@ -10,6 +12,8 @@ import type {
 } from '../types/models';
 
 const AMAP_BASE = 'https://restapi.amap.com';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function ensureKey(apiKey: string): string {
   const key = apiKey.trim();
@@ -22,7 +26,9 @@ function ensureKey(apiKey: string): string {
 function parseAmapError(data: { status?: string; info?: string; infocode?: string }): string {
   const code = data.infocode ?? '';
   if (code === '10001') return '高德 API Key 无效或未开通 Web 服务权限';
-  if (code === '10003' || code === '10004') return '高德 API 调用配额已超限，请稍后再试';
+  if (code === '10003' || code === '10004' || code === '10021') {
+    return '高德 API 调用配额或 QPS 超限，请稍后再试';
+  }
   if (code === '10009') return '高德 Key 与平台类型不匹配，请申请“Web服务”类型 Key';
   return `高德接口返回异常：${data.info || code || '未知错误'}`;
 }
@@ -41,7 +47,6 @@ function parsePolyline(polylineStr: string | undefined): [number, number][] {
   return pts;
 }
 
-/** 去重拼接相邻折线点 */
 function appendCoords(target: [number, number][], next: [number, number][]): void {
   for (const pt of next) {
     const last = target[target.length - 1];
@@ -52,8 +57,59 @@ function appendCoords(target: [number, number][], next: [number, number][]): voi
   }
 }
 
+interface RawAmapPoiItem {
+  id: string;
+  name: string;
+  type?: string;
+  address?: string | string[];
+  cityname?: string;
+  adname?: string;
+  location?: string;
+  tel?: string | string[];
+  biz_ext?: {
+    rating?: string | string[];
+    open_time?: string | string[];
+  };
+  photos?: Array<{ url?: string }>;
+}
+
+function mapRawPoiItem(item: RawAmapPoiItem): SearchPoiCandidate | null {
+  if (!item.location || !item.location.includes(',')) return null;
+  const [lonStr, latStr] = item.location.split(',');
+  const gLon = Number(lonStr);
+  const gLat = Number(latStr);
+  if (!Number.isFinite(gLon) || !Number.isFinite(gLat)) return null;
+  const wgs = gcj02ToWgs84(gLon, gLat);
+  const rawAddr = Array.isArray(item.address) ? item.address.join('') : item.address ?? '';
+  const category = item.type ? item.type.split(';')[0] : '地点';
+  const telStr = Array.isArray(item.tel) ? item.tel.join(' / ') : item.tel;
+  const ratingRaw = item.biz_ext?.rating;
+  const ratingStr = Array.isArray(ratingRaw) ? ratingRaw[0] : ratingRaw;
+  const openRaw = item.biz_ext?.open_time;
+  const openStr = Array.isArray(openRaw) ? openRaw[0] : openRaw;
+  const remotePhotos = (item.photos ?? [])
+    .map((p) => p.url)
+    .filter((u): u is string => Boolean(u && u.startsWith('http')))
+    .slice(0, 4);
+
+  return {
+    id: item.id,
+    name: item.name,
+    category,
+    address: rawAddr || `${item.cityname ?? ''}${item.adname ?? ''}`,
+    cityName: item.cityname ?? '',
+    lonWgs84: wgs.lon,
+    latWgs84: wgs.lat,
+    rawGcj02: { lon: gLon, lat: gLat },
+    tel: telStr && telStr.length > 0 ? telStr : undefined,
+    rating: ratingStr && ratingStr !== '0' ? String(ratingStr) : undefined,
+    businessHours: openStr ? String(openStr) : undefined,
+    remotePhotos: remotePhotos.length > 0 ? remotePhotos : undefined,
+  };
+}
+
 /**
- * 调用高德 Web 服务 POI 关键字搜索（返回结果已转为 WGS-84 并保留原始 GCJ-02）
+ * 调用高德 Web 服务 POI 关键字搜索（extensions=all，自动转 WGS-84 并保留 rawGcj02）
  */
 export async function searchAmapPoi(
   keyword: string,
@@ -69,7 +125,7 @@ export async function searchAmapPoi(
     keywords: q,
     offset: String(options?.pageSize ?? 15),
     page: '1',
-    extensions: 'base',
+    extensions: 'all',
   });
   if (options?.city?.trim()) {
     params.set('city', options.city.trim());
@@ -79,7 +135,7 @@ export async function searchAmapPoi(
   try {
     res = await fetch(`${AMAP_BASE}/v3/place/text?${params.toString()}`);
   } catch {
-    throw new Error('网络连接失败，请检查网络或切换离线模式');
+    throw new Error('网络连接失败，请检查网络或切换仅离线模式');
   }
   if (!res.ok) {
     throw new Error(`高德 POI 请求失败 (HTTP ${res.status})`);
@@ -89,44 +145,116 @@ export async function searchAmapPoi(
     status?: string;
     info?: string;
     infocode?: string;
-    pois?: Array<{
-      id: string;
-      name: string;
-      type?: string;
-      address?: string | string[];
-      cityname?: string;
-      adname?: string;
-      location?: string;
-    }>;
+    pois?: RawAmapPoiItem[];
   };
-
   if (data.status !== '1') {
     throw new Error(parseAmapError(data));
   }
 
-  return (data.pois ?? [])
-    .map((item) => {
-      if (!item.location || !item.location.includes(',')) return null;
-      const [lonStr, latStr] = item.location.split(',');
-      const gLon = Number(lonStr);
-      const gLat = Number(latStr);
-      if (!Number.isFinite(gLon) || !Number.isFinite(gLat)) return null;
-      const wgs = gcj02ToWgs84(gLon, gLat);
-      const rawAddr = Array.isArray(item.address) ? item.address.join('') : item.address ?? '';
-      const category = item.type ? item.type.split(';')[0] : '地点';
-      const candidate: SearchPoiCandidate = {
-        id: item.id,
-        name: item.name,
-        category,
-        address: rawAddr || `${item.cityname ?? ''}${item.adname ?? ''}`,
-        cityName: item.cityname ?? '',
-        lonWgs84: wgs.lon,
-        latWgs84: wgs.lat,
-        rawGcj02: { lon: gLon, lat: gLat },
-      };
-      return candidate;
-    })
-    .filter((x): x is SearchPoiCandidate => x !== null);
+  return (data.pois ?? []).map(mapRawPoiItem).filter((x): x is SearchPoiCandidate => x !== null);
+}
+
+/** 周边分类搜索（如美食/停车/卫生间/地铁站） */
+export async function searchAmapAround(
+  centerWgs84: CoordinateWgs84,
+  keyword: string,
+  apiKey: string,
+  radiusM = 2000
+): Promise<SearchPoiCandidate[]> {
+  const key = ensureKey(apiKey);
+  const gcj = wgs84ToGcj02(centerWgs84.lon, centerWgs84.lat);
+  const params = new URLSearchParams({
+    key,
+    location: `${gcj.lon.toFixed(6)},${gcj.lat.toFixed(6)}`,
+    keywords: keyword,
+    radius: String(radiusM),
+    offset: '15',
+    page: '1',
+    extensions: 'all',
+  });
+
+  let res: Response;
+  try {
+    res = await fetch(`${AMAP_BASE}/v3/place/around?${params.toString()}`);
+  } catch {
+    throw new Error('周边搜索网络失败，请检查网络');
+  }
+  if (!res.ok) throw new Error(`周边搜索失败 (HTTP ${res.status})`);
+  const data = (await res.json()) as {
+    status?: string;
+    info?: string;
+    infocode?: string;
+    pois?: RawAmapPoiItem[];
+  };
+  if (data.status !== '1') throw new Error(parseAmapError(data));
+  return (data.pois ?? []).map(mapRawPoiItem).filter((x): x is SearchPoiCandidate => x !== null);
+}
+
+/** 高德输入联想（边输边出，带当前视野中心加权） */
+export async function fetchAmapInputTips(
+  keywords: string,
+  apiKey: string,
+  centerWgs84?: CoordinateWgs84,
+  city?: string
+): Promise<InputTipCandidate[]> {
+  const key = apiKey.trim();
+  const q = keywords.trim();
+  if (!key || !q) return [];
+  const params = new URLSearchParams({
+    key,
+    keywords: q,
+    datatype: 'poi',
+  });
+  if (centerWgs84) {
+    const gcj = wgs84ToGcj02(centerWgs84.lon, centerWgs84.lat);
+    params.set('location', `${gcj.lon.toFixed(6)},${gcj.lat.toFixed(6)}`);
+  }
+  if (city?.trim()) {
+    params.set('city', city.trim());
+  }
+
+  try {
+    const res = await fetch(`${AMAP_BASE}/v3/assistant/inputtips?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      status?: string;
+      tips?: Array<{
+        id?: string | string[];
+        name?: string;
+        district?: string;
+        address?: string | string[];
+        location?: string | string[];
+      }>;
+    };
+    if (data.status !== '1' || !Array.isArray(data.tips)) return [];
+    return data.tips
+      .filter((t) => Boolean(t.name))
+      .slice(0, 8)
+      .map((t, idx) => {
+        const locStr = Array.isArray(t.location) ? '' : t.location ?? '';
+        let location: CoordinateWgs84 | undefined;
+        let rawGcj02: { lon: number; lat: number } | undefined;
+        if (locStr && locStr.includes(',')) {
+          const [lo, la] = locStr.split(',').map(Number);
+          if (Number.isFinite(lo) && Number.isFinite(la)) {
+            rawGcj02 = { lon: lo, lat: la };
+            location = gcj02ToWgs84(lo, la);
+          }
+        }
+        const addr = Array.isArray(t.address) ? t.address.join('') : t.address ?? '';
+        const idStr = Array.isArray(t.id) ? `tip_${idx}` : t.id || `tip_${idx}`;
+        return {
+          id: idStr,
+          name: t.name!,
+          district: t.district ?? '',
+          address: addr,
+          location,
+          rawGcj02,
+        };
+      });
+  } catch {
+    return [];
+  }
 }
 
 /** 测试高德 Key 是否可用 */
@@ -135,12 +263,12 @@ export async function testAmapKey(apiKey: string): Promise<string> {
   return results.length > 0 ? `连通成功：${results[0].name}` : '连通成功（无匹配结果）';
 }
 
-/** 逆地理编码：长按地图扎针时可选自动补全地名（失败时返回 null） */
+/** 逆地理编码（获取地址、推荐名称及所在城市 adcode/city） */
 export async function reverseGeocodeAmap(
   lonWgs84: number,
   latWgs84: number,
   apiKey: string
-): Promise<{ address: string; suggestedName: string } | null> {
+): Promise<{ address: string; suggestedName: string; city: string } | null> {
   if (!apiKey.trim()) return null;
   const gcj = wgs84ToGcj02(lonWgs84, latWgs84);
   const params = new URLSearchParams({
@@ -155,13 +283,19 @@ export async function reverseGeocodeAmap(
       status?: string;
       regeocode?: {
         formatted_address?: string;
+        addressComponent?: { city?: string | string[]; province?: string };
         pois?: Array<{ name?: string }>;
       };
     };
     if (data.status !== '1' || !data.regeocode) return null;
     const addr = data.regeocode.formatted_address ?? '';
     const poiName = data.regeocode.pois?.[0]?.name ?? '';
-    return { address: addr, suggestedName: poiName || addr.slice(-14) };
+    const rawCity = data.regeocode.addressComponent?.city;
+    const city =
+      typeof rawCity === 'string' && rawCity
+        ? rawCity
+        : data.regeocode.addressComponent?.province ?? '';
+    return { address: addr, suggestedName: poiName || addr.slice(-14), city };
   } catch {
     return null;
   }
@@ -183,7 +317,8 @@ function normalizeSteps(rawSteps: AmapRawStep[]): {
   const coords: [number, number][] = [];
   const steps: RouteStep[] = [];
   for (const s of rawSteps) {
-    appendCoords(coords, parsePolyline(s.polyline));
+    const segCoords = parsePolyline(s.polyline);
+    appendCoords(coords, segCoords);
     const roadStr = Array.isArray(s.road) ? s.road.join('/') : s.road ?? '';
     const actionStr = Array.isArray(s.action) ? s.action.join('/') : s.action;
     steps.push({
@@ -192,6 +327,7 @@ function normalizeSteps(rawSteps: AmapRawStep[]): {
       distanceM: Number(s.distance ?? 0) || 0,
       durationS: Number(s.duration ?? 0) || 0,
       action: actionStr || undefined,
+      endCoordWgs84: segCoords[segCoords.length - 1],
     });
   }
   return { coords, steps };
@@ -200,8 +336,9 @@ function normalizeSteps(rawSteps: AmapRawStep[]): {
 async function planSegmentPair(
   from: { id: string; coord: CoordinateWgs84 },
   to: { id: string; coord: CoordinateWgs84 },
-  mode: RouteMode,
-  key: string
+  mode: Exclude<RouteMode, 'transit'>,
+  key: string,
+  strategy = 0
 ): Promise<RouteSegment> {
   const o = wgs84ToGcj02(from.coord.lon, from.coord.lat);
   const d = wgs84ToGcj02(to.coord.lon, to.coord.lat);
@@ -220,7 +357,7 @@ async function planSegmentPair(
   } else if (mode === 'bicycling') {
     endpoint = '/v4/direction/bicycling';
   } else {
-    params.set('strategy', '0');
+    params.set('strategy', String(strategy));
     params.set('extensions', 'base');
   }
 
@@ -290,8 +427,182 @@ async function planSegmentPair(
   };
 }
 
+/** 公交地铁综合路径规划（返回最多 3 套换乘方案对比） */
+async function planTransitOptions(
+  origin: CoordinateWgs84,
+  dest: CoordinateWgs84,
+  key: string,
+  city = '全国'
+): Promise<RouteOptionSummary[]> {
+  let cityParam = city;
+  if (!cityParam || cityParam === '全国') {
+    const geo = await reverseGeocodeAmap(origin.lon, origin.lat, key);
+    cityParam = geo?.city || '广州';
+  }
+  const o = wgs84ToGcj02(origin.lon, origin.lat);
+  const d = wgs84ToGcj02(dest.lon, dest.lat);
+  const params = new URLSearchParams({
+    key,
+    origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
+    destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
+    city: cityParam,
+    strategy: '0',
+  });
+
+  const res = await fetch(`${AMAP_BASE}/v3/direction/transit/integrated?${params.toString()}`);
+  if (!res.ok) throw new Error(`公交地铁规划失败 (HTTP ${res.status})`);
+  const data = (await res.json()) as {
+    status?: string;
+    info?: string;
+    infocode?: string;
+    route?: {
+      transits?: Array<{
+        cost?: string | string[];
+        duration?: string;
+        distance?: string;
+        walking_distance?: string;
+        segments?: Array<{
+          walking?: { distance?: string; duration?: string; steps?: AmapRawStep[] };
+          bus?: {
+            buslines?: Array<{
+              name?: string;
+              distance?: string;
+              duration?: string;
+              departure_stop?: { name?: string };
+              arrival_stop?: { name?: string };
+              polyline?: string;
+            }>;
+          };
+        }>;
+      }>;
+    };
+  };
+  if (data.status !== '1') throw new Error(parseAmapError(data));
+  const transits = data.route?.transits ?? [];
+  if (transits.length === 0) throw new Error('未找到可用公交/地铁换乘方案');
+
+  return transits.slice(0, 3).map((tr, idx) => {
+    const coords: [number, number][] = [];
+    const steps: RouteStep[] = [];
+    const lineNames: string[] = [];
+
+    for (const seg of tr.segments ?? []) {
+      if (seg.walking?.steps?.length) {
+        const w = normalizeSteps(seg.walking.steps);
+        appendCoords(coords, w.coords);
+        steps.push(...w.steps);
+      }
+      const line = seg.bus?.buslines?.[0];
+      if (line) {
+        const shortName = (line.name ?? '公交').split('(')[0];
+        lineNames.push(shortName);
+        const lCoords = parsePolyline(line.polyline);
+        appendCoords(coords, lCoords);
+        steps.push({
+          instruction: `乘坐 ${shortName}：${line.departure_stop?.name ?? '起点站'} → ${
+            line.arrival_stop?.name ?? '下车站'
+          }`,
+          road: shortName,
+          distanceM: Number(line.distance ?? 0) || 0,
+          durationS: Number(line.duration ?? 0) || 0,
+          endCoordWgs84: lCoords[lCoords.length - 1],
+        });
+      }
+    }
+
+    const summary = lineNames.length > 0 ? lineNames.join(' → ') : '纯步行';
+    const costRaw = Array.isArray(tr.cost) ? tr.cost[0] : tr.cost;
+    const costYuan = costRaw && Number.isFinite(Number(costRaw)) ? Number(costRaw) : undefined;
+    const distM = Number(tr.distance ?? 0) || 0;
+    const durS = Number(tr.duration ?? 0) || 0;
+    const walkM = Number(tr.walking_distance ?? 0) || 0;
+
+    return {
+      id: `transit_opt_${idx}`,
+      label: idx === 0 ? `推荐 · ${summary}` : `方案 ${idx + 1} · ${summary}`,
+      distanceM: distM,
+      durationS: durS,
+      costYuan,
+      walkingDistanceM: walkM,
+      transitSummary: summary,
+      segments: [
+        {
+          fromPoiId: '__origin__',
+          toPoiId: '__dest__',
+          distanceM: distM,
+          durationS: durS,
+          polylineWgs84: coords,
+          steps,
+          transitSummary: summary,
+        },
+      ],
+    };
+  });
+}
+
+/** 单点“到这去”多方案路径规划 */
+export async function planAmapSingleRoute(
+  originWgs84: CoordinateWgs84,
+  destWgs84: CoordinateWgs84,
+  destPoiId: string,
+  mode: RouteMode,
+  apiKey: string,
+  city?: string
+): Promise<RouteOptionSummary[]> {
+  const key = ensureKey(apiKey);
+  if (mode === 'transit') {
+    return planTransitOptions(originWgs84, destWgs84, key, city);
+  }
+
+  const from = { id: '__gps_origin__', coord: originWgs84 };
+  const to = { id: destPoiId, coord: destWgs84 };
+
+  if (mode === 'driving') {
+    // 返回 推荐(0) 与 距离最短(2) 对比（节流 200ms 保护 QPS）
+    const primary = await planSegmentPair(from, to, 'driving', key, 0);
+    const options: RouteOptionSummary[] = [
+      {
+        id: 'drive_0',
+        label: '速度优先（推荐）',
+        distanceM: primary.distanceM,
+        durationS: primary.durationS,
+        segments: [primary],
+      },
+    ];
+    try {
+      await sleep(220);
+      const shortest = await planSegmentPair(from, to, 'driving', key, 2);
+      if (Math.abs(shortest.distanceM - primary.distanceM) > 100) {
+        options.push({
+          id: 'drive_2',
+          label: '距离最短',
+          distanceM: shortest.distanceM,
+          durationS: shortest.durationS,
+          segments: [shortest],
+        });
+      }
+    } catch {
+      // 辅助方案失败不影响主方案
+    }
+    return options;
+  }
+
+  const seg = await planSegmentPair(from, to, mode, key);
+  return [
+    {
+      id: `${mode}_0`,
+      label: mode === 'walking' ? '推荐步行' : '推荐骑行',
+      distanceM: seg.distanceM,
+      durationS: seg.durationS,
+      segments: [seg],
+    },
+  ];
+}
+
 /**
- * 规划多点串行路网路线并统一转回 WGS-84（逐段规划确保每站里程/耗时/转向指引精确对应）
+ * 规划多点串行行程路线并统一转回 WGS-84
+ * - 驾车 ≤ 17 站时优先单次带 waypoints 请求降低 QPS
+ * - 步行 / 骑行逐段请求并插入 250ms 节流
  */
 export async function planAmapRoute(
   tripId: string,
@@ -313,8 +624,92 @@ export async function planAmapRoute(
     nodes.push({ id: p.id, coord: { lon: p.lonWgs84, lat: p.latWgs84 } });
   }
 
+  if (mode === 'transit') {
+    const opts = await planTransitOptions(
+      nodes[0].coord,
+      nodes[nodes.length - 1].coord,
+      key
+    );
+    const first = opts[0];
+    return {
+      id: `route_${tripId}_transit`,
+      tripId,
+      mode: 'transit',
+      waypointPoiIds: orderedPois.map((p) => p.id),
+      totalDistanceM: first.distanceM,
+      totalDurationS: first.durationS,
+      segments: first.segments,
+      transitSummary: first.transitSummary,
+      alternatives: opts,
+      updatedAt: Date.now(),
+    };
+  }
+
+  // 驾车多途经点一次请求优化
+  if (mode === 'driving' && nodes.length >= 3 && nodes.length <= 18) {
+    const o = wgs84ToGcj02(nodes[0].coord.lon, nodes[0].coord.lat);
+    const d = wgs84ToGcj02(nodes[nodes.length - 1].coord.lon, nodes[nodes.length - 1].coord.lat);
+    const wps = nodes
+      .slice(1, -1)
+      .map((n) => {
+        const g = wgs84ToGcj02(n.coord.lon, n.coord.lat);
+        return `${g.lon.toFixed(6)},${g.lat.toFixed(6)}`;
+      })
+      .join(';');
+
+    const params = new URLSearchParams({
+      key,
+      origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
+      destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
+      waypoints: wps,
+      strategy: '0',
+      extensions: 'base',
+    });
+
+    const res = await fetch(`${AMAP_BASE}/v3/direction/driving?${params.toString()}`);
+    if (!res.ok) throw new Error(`驾车多点规划失败 (HTTP ${res.status})`);
+    const data = (await res.json()) as {
+      status?: string;
+      info?: string;
+      infocode?: string;
+      route?: {
+        paths?: Array<{
+          distance?: string;
+          duration?: string;
+          steps?: AmapRawStep[];
+        }>;
+      };
+    };
+    if (data.status !== '1') throw new Error(parseAmapError(data));
+    const path = data.route?.paths?.[0];
+    if (!path) throw new Error('未规划出可用驾车路线');
+    const { coords, steps } = normalizeSteps(path.steps ?? []);
+    const distM = Number(path.distance ?? 0);
+    const durS = Number(path.duration ?? 0);
+    return {
+      id: `route_${tripId}_driving`,
+      tripId,
+      mode: 'driving',
+      waypointPoiIds: orderedPois.map((p) => p.id),
+      totalDistanceM: distM,
+      totalDurationS: durS,
+      segments: [
+        {
+          fromPoiId: nodes[0].id,
+          toPoiId: nodes[nodes.length - 1].id,
+          distanceM: distM,
+          durationS: durS,
+          polylineWgs84: coords,
+          steps,
+        },
+      ],
+      updatedAt: Date.now(),
+    };
+  }
+
   const segments: RouteSegment[] = [];
   for (let i = 0; i < nodes.length - 1; i++) {
+    if (i > 0) await sleep(250);
     const seg = await planSegmentPair(nodes[i], nodes[i + 1], mode, key);
     segments.push(seg);
   }

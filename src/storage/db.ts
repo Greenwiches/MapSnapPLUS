@@ -66,15 +66,17 @@ export const DEFAULT_TRIP_ID = 'trip_today_default';
 export const DEFAULT_SETTINGS: AppSettings = {
   amapWebKey: '',
   tiandituToken: '',
-  networkMode: 'hybrid',
+  networkMode: 'auto',
   autoCacheViewedTiles: true,
   storageLocationMode: 'app_data',
   customStoragePath: 'MapSnapPLUS',
   exportIncludeRoutes: true,
-  showAllTripsOnMap: false,
+  onboardingCompleted: false,
+  poiRevealZoom: 13,
+  searchHistory: [],
 };
 
-/** 首次启动写入默认行程与内置图层（幂等） */
+/** 首次启动写入默认行程与内置图层（幂等，并同步更新内置合规字段） */
 export async function ensureInitialData(database: MapSnapDB = db): Promise<void> {
   const tripCount = await database.trips.count();
   if (tripCount === 0) {
@@ -82,13 +84,33 @@ export async function ensureInitialData(database: MapSnapDB = db): Promise<void>
       id: DEFAULT_TRIP_ID,
       name: '今日出行',
       color: '#f97316',
+      startTime: '09:00',
       createdAt: Date.now(),
     });
   }
 
-  const layerCount = await database.layers.count();
-  if (layerCount === 0) {
+  const existingLayers = await database.layers.toArray();
+  if (existingLayers.length === 0) {
     await database.layers.bulkPut(DEFAULT_LAYERS);
+  } else {
+    // 补全旧版数据库缺少的 downloadPolicy / policyNote
+    const existingMap = new Map(existingLayers.map((l) => [l.id, l]));
+    const updates: LayerConfig[] = [];
+    for (const def of DEFAULT_LAYERS) {
+      const cur = existingMap.get(def.id);
+      if (!cur) {
+        updates.push(def);
+      } else if (!cur.downloadPolicy && def.downloadPolicy) {
+        updates.push({
+          ...cur,
+          downloadPolicy: def.downloadPolicy,
+          policyNote: def.policyNote,
+        });
+      }
+    }
+    if (updates.length > 0) {
+      await database.layers.bulkPut(updates);
+    }
   }
 }
 
@@ -97,7 +119,18 @@ export async function loadSettingsFromDb(database: MapSnapDB = db): Promise<AppS
   if (!rec || typeof rec.value !== 'object' || rec.value === null) {
     return { ...DEFAULT_SETTINGS };
   }
-  return { ...DEFAULT_SETTINGS, ...(rec.value as Partial<AppSettings>) };
+  const raw = rec.value as Partial<AppSettings> & { networkMode?: string };
+  const normalizedMode = raw.networkMode === 'offline' ? 'offline' : 'auto';
+  return {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+    networkMode: normalizedMode,
+    searchHistory: Array.isArray(raw.searchHistory) ? raw.searchHistory : [],
+    poiRevealZoom:
+      typeof raw.poiRevealZoom === 'number' && raw.poiRevealZoom >= 10 && raw.poiRevealZoom <= 18
+        ? raw.poiRevealZoom
+        : DEFAULT_SETTINGS.poiRevealZoom,
+  };
 }
 
 export async function saveSettingsToDb(

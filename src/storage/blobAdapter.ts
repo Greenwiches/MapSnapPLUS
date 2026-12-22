@@ -270,7 +270,7 @@ export async function deleteTileBlob(
   await db.tileBlobs.delete(tileKey(layerId, z, x, y));
 }
 
-/** 保存现场打卡照片 */
+/** 保存现场打卡照片（Android 仅写 Filesystem，避免与 IndexedDB 重复存储） */
 export async function putPhotoBlob(
   poiId: string,
   filename: string,
@@ -286,6 +286,7 @@ export async function putPhotoBlob(
       directory: cfg.directory,
       recursive: true,
     });
+    return;
   }
   await db.photoBlobs.put({
     key: filename,
@@ -300,8 +301,6 @@ export async function getPhotoBlob(
   filename: string,
   settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<Blob | null> {
-  const rec = await db.photoBlobs.get(filename);
-  if (rec?.blob) return rec.blob;
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
     try {
@@ -317,14 +316,14 @@ export async function getPhotoBlob(
       return null;
     }
   }
-  return null;
+  const rec = await db.photoBlobs.get(filename);
+  return rec?.blob ?? null;
 }
 
 export async function deletePhotoBlob(
   filename: string,
   settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<void> {
-  await db.photoBlobs.delete(filename);
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
     try {
@@ -335,7 +334,9 @@ export async function deletePhotoBlob(
     } catch {
       // ignore
     }
+    return;
   }
+  await db.photoBlobs.delete(filename);
 }
 
 /**

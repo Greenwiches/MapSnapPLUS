@@ -1,7 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { FileOutput, FolderOpen, Share2 } from 'lucide-react';
+import {
+  ArchiveRestore,
+  DatabaseBackup,
+  FileInput,
+  FileOutput,
+  FolderOpen,
+  Share2,
+} from 'lucide-react';
 import { generateExportArtifact } from '../geo/exporters';
+import { materializeImportedPois, parseImportedGeoFile } from '../geo/importers';
+import { exportFullBackupZip, restoreFullBackupZip } from '../storage/backup';
 import { getStorageDisplayLabel, saveExportFile } from '../storage/blobAdapter';
 import { useAppStore } from '../store/useAppStore';
 import type { ExportFormat } from '../types/models';
@@ -29,19 +38,26 @@ const FORMAT_OPTIONS: Array<{ value: ExportFormat; title: string; desc: string }
   },
 ];
 
-export function ExportPanel() {
+export default function ExportPanel() {
   const trips = useAppStore((s) => s.trips);
   const activeTripId = useAppStore((s) => s.activeTripId);
   const pois = useAppStore((s) => s.pois);
   const cachedRoutes = useAppStore((s) => s.cachedRoutes);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const addImportedPois = useAppStore((s) => s.addImportedPois);
+  const reloadFromDb = useAppStore((s) => s.reloadFromDb);
+  const openConfirm = useAppStore((s) => s.openConfirm);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const showToast = useAppStore((s) => s.showToast);
 
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [format, setFormat] = useState<ExportFormat>('shapefile');
   const [exporting, setExporting] = useState(false);
+  const [assumeGcj02, setAssumeGcj02] = useState(false);
+
+  const geoInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeTrip = trips.find((t) => t.id === activeTripId);
   const targetPois = (scope === 'active' ? pois.filter((p) => p.tripId === activeTripId) : pois).sort(
@@ -77,11 +93,67 @@ export function ExportPanel() {
     }
   };
 
+  const handleImportGeo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseImportedGeoFile(file.name, text, assumeGcj02);
+      if (parsed.pois.length === 0) {
+        showToast('文件中未解析到任何有效点要素', 'error');
+        return;
+      }
+      const startOrder = pois.filter((p) => p.tripId === activeTripId).length;
+      const newPois = materializeImportedPois(parsed.pois, activeTripId, startOrder);
+      await addImportedPois(newPois);
+      const warnNote = parsed.warnings.length ? `（${parsed.warnings[0]}）` : '';
+      showToast(`已导入 ${newPois.length} 个点位至「${activeTrip?.name ?? '当前行程'}」${warnNote}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '导入失败', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleFullBackup = async () => {
+    try {
+      const { filename, data } = await exportFullBackupZip(settings, false);
+      const { savedPath } = await saveExportFile(filename, data, 'application/zip', settings, true);
+      showToast(`全量备份已保存（已脱敏 API Key）：${savedPath}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '备份失败', 'error');
+    }
+  };
+
+  const handleRestoreBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    e.target.value = '';
+    openConfirm({
+      title: '恢复全量备份？',
+      description: '将使用备份包覆盖并合并当前所有行程、永久 POI、缓存路线与现场照片（已有 API Key 会保留）。',
+      confirmLabel: '立即恢复（合并）',
+      onConfirm: async () => {
+        try {
+          const res = await restoreFullBackupZip(bytes, 'merge', settings);
+          await reloadFromDb();
+          showToast(
+            `已恢复 ${res.tripCount} 个行程、${res.poiCount} 个点位、${res.photoCount} 张照片`,
+            'success'
+          );
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '恢复失败', 'error');
+        }
+      },
+    });
+  };
+
   return (
     <div className="h-full overflow-y-auto thin-scroll px-3 py-3 space-y-4">
-      {/* 导出范围 */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-bold text-slate-700">导出范围（统一输出 WGS-84）</h3>
+      {/* 1. 导出至 ArcGIS */}
+      <section className="space-y-2.5">
+        <h3 className="text-xs font-bold text-slate-800">导出至 ArcGIS（统一 WGS-84）</h3>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -103,24 +175,20 @@ export function ExportPanel() {
                 : 'bg-white text-slate-700 border-slate-200'
             }`}
           >
-            全部保存点 ({pois.length})
+            全部收藏 ({pois.length})
           </button>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
           <input
             type="checkbox"
             checked={settings.exportIncludeRoutes}
             onChange={(e) => void updateSettings({ exportIncludeRoutes: e.target.checked })}
             className="accent-sky-600"
           />
-          <span>同时导出已缓存的规划路线折线 ({targetRoutes.length} 条)</span>
+          <span>同时导出缓存路线折线 ({targetRoutes.length} 条)</span>
         </label>
-      </section>
 
-      {/* 格式选择 */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-bold text-slate-700">ArcGIS 兼容格式</h3>
         <div className="space-y-1.5">
           {FORMAT_OPTIONS.map((opt) => (
             <button
@@ -138,53 +206,109 @@ export function ExportPanel() {
             </button>
           ))}
         </div>
-      </section>
 
-      {/* 当前目标目录 */}
-      <section className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-[10px] text-slate-400">当前文件存放位置</div>
-          <div className="text-xs font-medium text-slate-700 truncate flex items-center gap-1 mt-0.5">
-            <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="truncate">{getStorageDisplayLabel(settings)}</span>
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] text-slate-400">当前文件存放位置</div>
+            <div className="text-xs font-medium text-slate-700 truncate flex items-center gap-1 mt-0.5">
+              <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">{getStorageDisplayLabel(settings)}</span>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className="shrink-0 text-[11px] font-semibold text-sky-700 hover:underline"
+          >
+            修改路径
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveTab('settings')}
-          className="shrink-0 text-[11px] font-semibold text-sky-700 hover:underline"
-        >
-          修改路径
-        </button>
-      </section>
 
-      {/* 导出按钮 */}
-      <div className="flex flex-col gap-2">
-        <button
-          type="button"
-          disabled={exporting || targetPois.length === 0}
-          onClick={() => void handleExport(false)}
-          className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition disabled:opacity-45"
-        >
-          <FileOutput className="w-4 h-4" />
-          <span>{exporting ? '正在生成文件...' : `导出 ${targetPois.length} 个点位`}</span>
-        </button>
-        {Capacitor.isNativePlatform() && (
+        <div className="flex flex-col gap-2">
           <button
             type="button"
             disabled={exporting || targetPois.length === 0}
-            onClick={() => void handleExport(true)}
-            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-45"
+            onClick={() => void handleExport(false)}
+            className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition disabled:opacity-45"
           >
-            <Share2 className="w-4 h-4" />
-            <span>导出并调用系统分享</span>
+            <FileOutput className="w-4 h-4" />
+            <span>{exporting ? '正在生成文件...' : `导出 ${targetPois.length} 个点位`}</span>
           </button>
-        )}
-      </div>
+          {Capacitor.isNativePlatform() && (
+            <button
+              type="button"
+              disabled={exporting || targetPois.length === 0}
+              onClick={() => void handleExport(true)}
+              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-45"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>导出并系统分享</span>
+            </button>
+          )}
+        </div>
+      </section>
 
-      <p className="text-[11px] text-slate-400 leading-relaxed">
-        字段说明：名称、分类、行程、行程序号、打卡状态（T/F）、打卡时间、地址、现场备注、照片文件名、WGS-84 经纬度及数据来源。
-      </p>
+      {/* 2. 从 ArcGIS / 外部文件反向导入 */}
+      <section className="space-y-2 pt-3 border-t border-slate-200">
+        <h3 className="text-xs font-bold text-slate-800">反向导入点位（GeoJSON / KML / CSV）</h3>
+        <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={assumeGcj02}
+            onChange={(e) => setAssumeGcj02(e.target.checked)}
+            className="accent-orange-500"
+          />
+          <span>源文件为高德火星坐标 (GCJ-02)，导入时自动纠偏转 WGS-84</span>
+        </label>
+        <button
+          type="button"
+          onClick={() => geoInputRef.current?.click()}
+          className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+        >
+          <FileInput className="w-4 h-4 text-orange-500" />
+          选择 GeoJSON / KML / CSV 导入到当前行程
+        </button>
+        <input
+          ref={geoInputRef}
+          type="file"
+          accept=".geojson,.json,.kml,.csv"
+          onChange={(e) => void handleImportGeo(e)}
+          className="hidden"
+        />
+      </section>
+
+      {/* 3. 全量备份与恢复 */}
+      <section className="space-y-2 pt-3 border-t border-slate-200">
+        <h3 className="text-xs font-bold text-slate-800">全量数据备份与恢复（防清缓存丢失）</h3>
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          将所有行程、永久 POI、缓存路线、自定义图层与现场照片打包为 <code>.mapsnap.zip</code>（默认脱敏 API Key）。
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => void handleFullBackup()}
+            className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+          >
+            <DatabaseBackup className="w-3.5 h-3.5" />
+            <span>全量备份</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+            className="flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+          >
+            <ArchiveRestore className="w-3.5 h-3.5" />
+            <span>恢复备份</span>
+          </button>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".zip"
+            onChange={(e) => void handleRestoreBackupFile(e)}
+            className="hidden"
+          />
+        </div>
+      </section>
     </div>
   );
 }

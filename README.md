@@ -1,59 +1,47 @@
-# MapSnapPLUS v1.0
+# MapSnapPLUS v2.0
 
-面向日常出行与野外踏勘的**离线/在线双模地图应用**，基于开源 GIS 前端框架 **OpenLayers** + **React / TypeScript / Vite** + **Capacitor Android** 构建。手机端（竖屏底部抽屉）与平板 / iPad / 桌面端（左侧固定工作台）双布局自适应。
+面向日常出行与野外踏勘的**全屏离线/在线双模地图应用**，基于开源 GIS 前端框架 **OpenLayers** + **React / TypeScript / Vite** + **Capacitor Android** 构建。
 
-## 核心功能
+## v2.0 核心特性
 
-- **多源底图与离线瓦片下载**
-  - 开箱内置免 Key 底图：Esri 卫星影像、Carto 矢量、OSM 街道、Esri 地名注记。
-  - 内置天地图 WMTS 模板（影像 `img_w`、矢量 `vec_w`、影像/矢量中文注记 `cia_w`/`cva_w`），填入自己的天地图 Token 即用。
-  - 支持添加任意自定义 XYZ / OGC WMTS 图层（含 `GetCapabilities` XML 自动解析与 `WGS84`/`GCJ02` 基准选择）。
-  - 支持**地图拉框**或**沿当前行程外扩缓冲（0.5–5 km）**一键下载离线瓦片包：实时预估瓦片数与体积（≥500 MB 预警）、4 路并发限速、暂停/断点续传、单包删除释放空间。
-  - 顶部一键切换 **混合（优先离线）/ 纯离线 / 纯在线** 模式。
-- **轻流量 POI 搜索与永久落图高亮**
-  - 对接高德 Web 服务 API（用户在“设置”页自行填写 Key，代码零硬编码），搜索返回轻流量 JSON 并一键永久保存在本地。
-  - 已保存目标点在地图上常驻高亮（行程序号 + 名称气泡，未打卡亮橙色、已打卡翡翠绿），后续完全离线可见。
-  - 支持**长按地图空白处**（桌面右键）手动扎针补点；在线且有高德 Key 时自动反查地名地址。
-- **多点顺路排序与纯应用内路线规划**
-  - 支持拖拽/上移下移调序，或一键**“顺路优化”**（固定起点 + 最近邻 + 2-opt）。
-  - 调用高德步行/骑行/驾车路径规划 API，**不跳第三方、无语音**，在地图自绘路线并展示总里程、预计耗时及各段转向文字指引，同时自动缓存至本地供断网 GPS 跟随。
-- **到点打卡笔记与导出 ArcGIS**
-  - 点击地图点位即可打卡记录时间、填写现场笔记、拍照/选图附件。
-  - 一键导出标准 **WGS-84 (`EPSG:4326`)** 文件至用户选定目录（默认应用目录 / 公共 `Documents/MapSnapPLUS` / 自定义文件夹），支持：
-    - **Shapefile (`.zip`)**：含 `pois.{shp,shx,dbf,prj,cpg}` 及可选 `routes.*`，`UTF-8` `.cpg` + 标准 `GCS_WGS_1984` `.prj`，拖入 ArcGIS Pro 零乱码、零坐标系告警。
-    - **GeoJSON (`.geojson`)**、**KML (`.kml`)**、**CSV (`.csv`, UTF-8 BOM)**。
-
-## 坐标系（CRS）说明
-
-- 应用内部数据库与所有导出文件统一使用 **WGS-84 (`EPSG:4326`)**，同时保留 `rawGcj02` 源坐标备查。
-- 与高德 API 通信时，边界层自动执行 `WGS-84 ↔ GCJ-02` 精确双向纠偏（往返误差 `< 0.1 m`）。
+- **100% 全屏地图优先 + 永久 POI 放大浮现（LOD）**
+  - 取消常驻侧栏，桌面/平板/手机均为全屏地图画布；通过底部轻悬浮 Dock 按需呼出 `收藏 / 图层 / 离线 / 导出 / 设置` 面板。
+  - **永久收藏点随缩放动态显隐**：`Z < 11` 隐藏保持地图清爽；`Z11–Z12` 显示精巧圆点；放大至设定阈值（默认 **`Z13+`**，可在设置调节）自动高亮浮现完整徽章与中文名称；选中点/导航目标点全缩放常显。
+- **中文注记方案 A + 专业 GIS 控件**
+  - 默认优先 **天地图影像 + 天地图中文注记 (WGS-84)**；未填 Token 时自动降级至免 Key Esri 影像，填入 Token 即自动切换。
+  - 补齐 **OpenLayers 原生比例尺 (`ScaleLine`)**、缩放 `+`/`-` 与当前 `Z` 层级徽章、动态指北针（旋转后出现，一键复位正北）、长按显示 WGS-84 / GCJ-02 双坐标并支持复制与“到这去”。
+  - **离线 Overzoom**：放大超出已下载层级时自动从上级缓存瓦片平滑裁剪顶替，告别灰色网格。
+  - **合规保护与便携归档**：对 OSM/Esri 批量下载加 ≤ Z15 且 ≤ 400 张上限提醒；支持离线瓦片包 `.zip` 导入导出。
+- **搜得到、找得快、断网也能搜**
+  - 输入时置顶匹配本地永久收藏点（**仅离线模式 100% 可用**）。
+  - 在线支持高德 **输入联想 (`inputtips`)**、最近搜索历史、周边快捷分类（美食 / 停车 / 地铁站 / 卫生间），以及 `extensions=all` 详情（电话、营业时间、评分、实景图）。
+- **单点“到这去” + 公交地铁 + 应用内实时导航 HUD（无语音、不跳第三方）**
+  - 支持 **驾车 / 公交地铁 / 步行 / 骑行** 4 种出行方式及多方案对比（驾车多途经点单次请求降低 QPS）。
+  - 实时导航模式：持续 GPS 跟随、屏幕常亮（Wake Lock）、顶部转向指引条、**偏航 > 50 m 一键重算**、**抵达 80 m 自动弹窗打卡**、剩余距离/时间/ETA，以及便于室内预览的“模拟行进”。
+  - **缓存路线过期检测**：点位增删或调序后旧路线变灰虚线并提示重算。
+- **安全与双向 GIS 数据流**
+  - 删除行程/离线包/清空缓存带确认弹窗，删除单个 POI 支持 **4 秒撤销**。
+  - Android 照片仅存 Filesystem（去重消除双倍占用）。
+  - **导出 ArcGIS**：标准 **WGS-84 (`EPSG:4326`)** 的 **Shapefile (`.zip`, 含 `.prj` + `UTF-8 .cpg`)**、GeoJSON、KML、UTF-8 BOM CSV。
+  - **反向导入**：支持 GeoJSON / KML / CSV 导入并自动拦截非 WGS-84 投影坐标，可选 GCJ-02 自动纠偏。
+  - **全量备份与恢复**：打包行程、POI、缓存路线、图层与现场照片为 `.mapsnap.zip`（默认脱敏 API Key）。
+- **行程时间轴与分享卡片**
+  - 设定出发时间与每站停留/闭馆时间，自动计算各站抵达时间并在可能赶不上闭馆时预警。
+  - 一键生成包含地图画面/轨迹、统计与时间轴的竖版 PNG 分享海报。
 
 ## 本地开发与测试
 
-> Windows PowerShell 若禁止 `npm.ps1`，请将下面命令中的 `npm`/`npx` 替换为 `npm.cmd`/`npx.cmd`。
+> Windows PowerShell 5.1 若禁止 `npm.ps1`，请使用 `npm.cmd` / `npx.cmd`。
 
 ```bash
 npm install
-npm run dev        # 启动本地调试服务（浏览器即可体验全部核心功能）
+npm run dev        # 启动本地开发调试
 npm run typecheck  # TypeScript 严格类型检查
 npm run test:run   # 运行 Vitest 单元测试
-npm run build      # 生成生产静态资源到 dist/
+npm run build      # 构建生产包（已启用按需懒加载与 vendor 分包）
 ```
-
-## 申请并填入 API Key
-
-1. **高德 Web 服务 Key**：前往高德开放平台控制台 → 应用管理 → 添加 Key → 服务平台选择 **「Web服务」**，复制 Key 填入应用「设置 → 高德 Web 服务 API Key」并点击“测试高德 Key”。
-2. **天地图 Token（可选）**：前往国家地理信息公共服务平台申请浏览器端/服务端 Token，填入「设置 → 天地图 Token」，即可在「图层」中启用天地图影像/矢量及中文注记。
 
 ## 打包 Android APK
 
-### 方式一：GitHub Actions 云端自动构建（无需本机装 Android Studio）
-将本仓库推送至 GitHub 后，`.github/workflows/android-apk.yml` 会自动运行类型检查、单测、Web 构建、`cap sync android` 并执行 `./gradlew assembleDebug`，完成后在 Actions 页面的 **Artifacts** 中下载 `MapSnapPLUS-debug-apk`。
-
-### 方式二：本机 Android Studio 构建
-```bash
-npm run build
-npx cap sync android
-npx cap open android
-```
-在 Android Studio 中点击 `Build → Build Bundle(s) / APK(s) → Build APK(s)` 即可导出安装包。未来具备 Mac 环境时，可执行 `npx cap add ios` 复用全部代码打包 iPadOS 版本。
+1. **GitHub Actions 云端自动构建（推荐，免本机 JDK/Android Studio）**：推送至 GitHub 后由 `.github/workflows/android-apk.yml` 自动打包并上传 `MapSnapPLUS-debug-apk`。
+2. **本机 Android Studio**：运行 `npm run build && npx cap sync android && npx cap open android`。

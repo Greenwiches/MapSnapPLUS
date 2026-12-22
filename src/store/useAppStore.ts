@@ -1,6 +1,7 @@
 import { create } from 'zustand';
+import { isRouteStale } from '../geo/routeState';
 import { optimizePoiOrder } from '../geo/tsp';
-import { planAmapRoute } from '../services/amap';
+import { planAmapRoute, planAmapSingleRoute } from '../services/amap';
 import { buildDemoPois } from '../services/demoData';
 import { DEFAULT_LAYERS } from '../services/wmts';
 import { deletePhotoBlob, putPhotoBlob } from '../storage/blobAdapter';
@@ -18,10 +19,12 @@ import {
   runRegionDownload,
 } from '../storage/tileDownloader';
 import type {
+  ActiveNavigationSession,
   ActiveTab,
   AppSettings,
   BBoxWgs84,
   CachedRoute,
+  ConfirmDialogState,
   CoordinateWgs84,
   GpsPosition,
   LayerConfig,
@@ -30,6 +33,7 @@ import type {
   RouteMode,
   SavedPoi,
   SearchPoiCandidate,
+  SingleRoutePreviewState,
   Trip,
 } from '../types/models';
 
@@ -37,6 +41,8 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: 'info' | 'success' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export interface PendingPinLocation {
@@ -47,6 +53,7 @@ export interface PendingPinLocation {
 export interface AppState {
   initialized: boolean;
   settings: AppSettings;
+  isOnline: boolean;
   trips: Trip[];
   activeTripId: string;
   pois: SavedPoi[];
@@ -60,34 +67,57 @@ export interface AppState {
   routeMode: RouteMode;
   isPlanningRoute: boolean;
 
+  singleRoutePreview: SingleRoutePreviewState | null;
+  navigationSession: ActiveNavigationSession | null;
+  shareModalOpen: boolean;
+
   gpsPosition: GpsPosition | null;
   isTrackingGps: boolean;
 
+  /** v2 全屏地图优先：面板默认收起，通过底部轻 Dock 打开 */
+  panelOpen: boolean;
   activeTab: ActiveTab;
   drawerExpanded: 'collapsed' | 'half' | 'full';
   drawBoxMode: boolean;
   pendingBbox: BBoxWgs84 | null;
   mapCenterWgs84: CoordinateWgs84;
   mapZoom: number;
+  mapRotationRad: number;
 
   toast: ToastMessage | null;
-  /** 一次性地图导航指令（由 MapCanvas 消费后清空） */
+  confirmDialog: ConfirmDialogState | null;
+
   mapCommand:
     | { type: 'flyTo'; lon: number; lat: number; zoom?: number; nonce: number }
     | { type: 'fitPois'; nonce: number }
     | { type: 'fitBbox'; bbox: BBoxWgs84; nonce: number }
+    | { type: 'zoomBy'; delta: number; nonce: number }
+    | { type: 'resetNorth'; nonce: number }
     | null;
 
   // Actions
   init: () => Promise<void>;
-  showToast: (text: string, tone?: ToastMessage['tone']) => void;
+  setIsOnline: (online: boolean) => void;
+  reloadFromDb: () => Promise<void>;
+  showToast: (
+    text: string,
+    tone?: ToastMessage['tone'],
+    action?: { label: string; onAction: () => void; durationMs?: number }
+  ) => void;
   clearToast: () => void;
+  openConfirm: (cfg: ConfirmDialogState) => void;
+  closeConfirm: () => void;
+
   clearMapCommand: () => void;
   flyTo: (lon: number, lat: number, zoom?: number) => void;
   fitToActivePois: () => void;
   fitToBbox: (bbox: BBoxWgs84) => void;
-  setMapViewState: (center: CoordinateWgs84, zoom: number) => void;
+  zoomBy: (delta: number) => void;
+  resetNorth: () => void;
+  setMapViewState: (center: CoordinateWgs84, zoom: number, rotationRad?: number) => void;
 
+  openTab: (tab: ActiveTab) => void;
+  closePanel: () => void;
   setActiveTab: (tab: ActiveTab) => void;
   setDrawerExpanded: (state: 'collapsed' | 'half' | 'full') => void;
   setSelectedPoiId: (id: string | null) => void;
@@ -97,11 +127,15 @@ export interface AppState {
   setPendingBbox: (bbox: BBoxWgs84 | null) => void;
   setGpsPosition: (pos: GpsPosition | null) => void;
   setIsTrackingGps: (tracking: boolean) => void;
+  setShareModalOpen: (open: boolean) => void;
 
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setNetworkMode: (mode: NetworkMode) => Promise<void>;
+  addSearchHistory: (keyword: string) => Promise<void>;
+  clearSearchHistory: () => Promise<void>;
 
   createTrip: (name: string, color?: string) => Promise<Trip>;
+  updateTrip: (id: string, patch: Partial<Trip>) => Promise<void>;
   setActiveTripId: (id: string) => void;
   deleteTrip: (id: string) => Promise<void>;
 
@@ -114,9 +148,10 @@ export interface AppState {
     latWgs84: number;
     note?: string;
   }) => Promise<SavedPoi>;
+  addImportedPois: (newPois: SavedPoi[]) => Promise<void>;
   updatePoi: (id: string, patch: Partial<SavedPoi>) => Promise<void>;
   togglePoiVisited: (id: string) => Promise<void>;
-  deletePoi: (id: string) => Promise<void>;
+  deletePoiWithUndo: (id: string) => Promise<void>;
   addPoiPhoto: (poiId: string, blob: Blob, ext?: string) => Promise<string>;
   removePoiPhoto: (poiId: string, filename: string) => Promise<void>;
   movePoiOrder: (poiId: string, direction: 'up' | 'down') => Promise<void>;
@@ -127,11 +162,26 @@ export interface AppState {
   planActiveTripRoute: (useGpsOrigin?: boolean) => Promise<void>;
   clearActiveTripRoute: () => Promise<void>;
 
+  openSingleRoutePreview: (
+    dest: { id: string; name: string; coord: CoordinateWgs84 },
+    mode?: RouteMode
+  ) => Promise<void>;
+  switchSingleRouteMode: (mode: RouteMode) => Promise<void>;
+  selectSingleRouteOption: (optionId: string) => void;
+  closeSingleRoutePreview: () => void;
+
+  startNavigationFromPreview: () => void;
+  startNavigationForActiveTrip: () => void;
+  updateNavigationSession: (patch: Partial<ActiveNavigationSession>) => void;
+  recalculateNavigationRoute: () => Promise<void>;
+  stopNavigation: () => void;
+
   selectBaseLayer: (layerId: string) => Promise<void>;
   toggleOverlayLayer: (layerId: string) => Promise<void>;
   setLayerOpacity: (layerId: string, opacity: number) => Promise<void>;
   addCustomLayer: (layer: Omit<LayerConfig, 'id' | 'builtin'>) => Promise<LayerConfig>;
   deleteCustomLayer: (layerId: string) => Promise<void>;
+  activateTiandituDefault: () => Promise<void>;
 
   createAndStartOfflineRegion: (input: {
     name: string;
@@ -143,19 +193,21 @@ export interface AppState {
   pauseOfflineRegion: (regionId: string) => void;
   resumeOfflineRegion: (regionId: string) => Promise<void>;
   removeOfflineRegion: (regionId: string) => Promise<void>;
+  addImportedOfflineRegion: (region: OfflineRegion) => void;
 
   loadDemoTripData: () => Promise<void>;
   clearDemoPois: () => Promise<void>;
 }
 
 let toastTimer: number | null = null;
+const pendingDeleteTimers = new Map<string, number>();
 const TRIP_COLORS = ['#f97316', '#0ea5e9', '#10b981', '#8b5cf6', '#ec4899', '#eab308'];
 
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function getActiveTripPoisSorted(pois: SavedPoi[], tripId: string): SavedPoi[] {
+export function getActiveTripPoisSorted(pois: SavedPoi[], tripId: string): SavedPoi[] {
   return pois
     .filter((p) => p.tripId === tripId)
     .sort((a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt);
@@ -164,6 +216,7 @@ function getActiveTripPoisSorted(pois: SavedPoi[], tripId: string): SavedPoi[] {
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   settings: { ...DEFAULT_SETTINGS },
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   trips: [],
   activeTripId: DEFAULT_TRIP_ID,
   pois: [],
@@ -177,22 +230,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   routeMode: 'walking',
   isPlanningRoute: false,
 
+  singleRoutePreview: null,
+  navigationSession: null,
+  shareModalOpen: false,
+
   gpsPosition: null,
   isTrackingGps: false,
 
+  panelOpen: false,
   activeTab: 'trip',
-  drawerExpanded: 'half',
+  drawerExpanded: 'collapsed',
   drawBoxMode: false,
   pendingBbox: null,
   mapCenterWgs84: { lon: 113.314, lat: 23.112 },
   mapZoom: 13,
+  mapRotationRad: 0,
 
   toast: null,
+  confirmDialog: null,
   mapCommand: null,
 
   init: async () => {
     if (get().initialized) return;
     await ensureInitialData();
+    await get().reloadFromDb();
+    set({ initialized: true });
+  },
+
+  setIsOnline: (online) => set({ isOnline: online }),
+
+  reloadFromDb: async () => {
     const [settings, trips, pois, cachedRoutes, layers, offlineRegions] = await Promise.all([
       loadSettingsFromDb(),
       db.trips.orderBy('createdAt').toArray(),
@@ -206,11 +273,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       r.status === 'downloading' ? { ...r, status: 'paused' as const } : r
     );
 
+    const curTrip = get().activeTripId;
+    const validTripId = trips.some((t) => t.id === curTrip)
+      ? curTrip
+      : trips[0]?.id ?? DEFAULT_TRIP_ID;
+
     set({
-      initialized: true,
       settings,
       trips,
-      activeTripId: trips[0]?.id ?? DEFAULT_TRIP_ID,
+      activeTripId: validTripId,
       pois,
       cachedRoutes,
       layers,
@@ -218,32 +289,67 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  showToast: (text, tone = 'info') => {
+  showToast: (text, tone = 'info', action) => {
     if (toastTimer) window.clearTimeout(toastTimer);
     const id = Date.now();
-    set({ toast: { id, text, tone } });
+    set({
+      toast: {
+        id,
+        text,
+        tone,
+        actionLabel: action?.label,
+        onAction: action?.onAction,
+      },
+    });
     toastTimer = window.setTimeout(() => {
       if (get().toast?.id === id) {
         set({ toast: null });
       }
-    }, 3200);
+    }, action?.durationMs ?? 3200);
   },
   clearToast: () => set({ toast: null }),
+  openConfirm: (cfg) => set({ confirmDialog: cfg }),
+  closeConfirm: () => set({ confirmDialog: null }),
+
   clearMapCommand: () => set({ mapCommand: null }),
-  flyTo: (lon, lat, zoom) => set({ mapCommand: { type: 'flyTo', lon, lat, zoom, nonce: Date.now() } }),
+  flyTo: (lon, lat, zoom) =>
+    set({ mapCommand: { type: 'flyTo', lon, lat, zoom, nonce: Date.now() } }),
   fitToActivePois: () => set({ mapCommand: { type: 'fitPois', nonce: Date.now() } }),
   fitToBbox: (bbox) => set({ mapCommand: { type: 'fitBbox', bbox, nonce: Date.now() } }),
-  setMapViewState: (center, zoom) => set({ mapCenterWgs84: center, mapZoom: zoom }),
+  zoomBy: (delta) => set({ mapCommand: { type: 'zoomBy', delta, nonce: Date.now() } }),
+  resetNorth: () => set({ mapCommand: { type: 'resetNorth', nonce: Date.now() } }),
+  setMapViewState: (center, zoom, rotationRad) =>
+    set((s) => ({
+      mapCenterWgs84: center,
+      mapZoom: zoom,
+      mapRotationRad: rotationRad ?? s.mapRotationRad,
+    })),
 
-  setActiveTab: (tab) => set({ activeTab: tab, drawerExpanded: 'half' }),
-  setDrawerExpanded: (state) => set({ drawerExpanded: state }),
-  setSelectedPoiId: (id) => set({ selectedPoiId: id }),
+  openTab: (tab) =>
+    set({
+      panelOpen: true,
+      activeTab: tab,
+      drawerExpanded: 'half',
+      selectedPoiId: null,
+    }),
+  closePanel: () => set({ panelOpen: false, drawerExpanded: 'collapsed' }),
+  setActiveTab: (tab) => set({ activeTab: tab, panelOpen: true, drawerExpanded: 'half' }),
+  setDrawerExpanded: (state) =>
+    set({ drawerExpanded: state, panelOpen: state !== 'collapsed' }),
+
+  setSelectedPoiId: (id) =>
+    set((s) => ({
+      selectedPoiId: id,
+      // 手机端打开 POI 详情卡时自动收起工作台抽屉，避免重叠
+      drawerExpanded: id ? 'collapsed' : s.drawerExpanded,
+    })),
   setPreviewCandidate: (c) => set({ previewCandidate: c }),
   setPendingPin: (pin) => set({ pendingPin: pin }),
   setDrawBoxMode: (enabled) => set({ drawBoxMode: enabled }),
   setPendingBbox: (bbox) => set({ pendingBbox: bbox }),
   setGpsPosition: (pos) => set({ gpsPosition: pos }),
   setIsTrackingGps: (tracking) => set({ isTrackingGps: tracking }),
+  setShareModalOpen: (open) => set({ shareModalOpen: open }),
 
   updateSettings: async (patch) => {
     const next = { ...get().settings, ...patch };
@@ -253,8 +359,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setNetworkMode: async (mode) => {
     await get().updateSettings({ networkMode: mode });
-    const label = mode === 'offline' ? '纯离线模式' : mode === 'online' ? '纯在线模式' : '混合智能模式';
-    get().showToast(`已切换为：${label}`, 'info');
+    get().showToast(mode === 'offline' ? '已切换为：仅离线模式' : '已切换为：自动联网（优先缓存）', 'info');
+  },
+
+  addSearchHistory: async (keyword) => {
+    const q = keyword.trim();
+    if (!q) return;
+    const prev = get().settings.searchHistory;
+    const next = [q, ...prev.filter((item) => item !== q)].slice(0, 10);
+    await get().updateSettings({ searchHistory: next });
+  },
+
+  clearSearchHistory: async () => {
+    await get().updateSettings({ searchHistory: [] });
   },
 
   createTrip: async (name, color) => {
@@ -263,6 +380,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       id: genId('trip'),
       name: trimmed,
       color: color || TRIP_COLORS[get().trips.length % TRIP_COLORS.length],
+      startTime: '09:00',
       createdAt: Date.now(),
     };
     await db.trips.put(trip);
@@ -271,19 +389,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     return trip;
   },
 
+  updateTrip: async (id, patch) => {
+    const target = get().trips.find((t) => t.id === id);
+    if (!target) return;
+    const updated = { ...target, ...patch };
+    await db.trips.put(updated);
+    set((s) => ({ trips: s.trips.map((t) => (t.id === id ? updated : t)) }));
+  },
+
   setActiveTripId: (id) => set({ activeTripId: id, selectedPoiId: null }),
 
   deleteTrip: async (id) => {
-    const { trips, pois, cachedRoutes, activeTripId } = get();
+    const { trips, pois, cachedRoutes, activeTripId, settings } = get();
     if (trips.length <= 1) {
       get().showToast('至少需要保留一个行程分组', 'error');
       return;
     }
-    const delPois = pois.filter((p) => p.tripId === id).map((p) => p.id);
+    const delPois = pois.filter((p) => p.tripId === id);
     const delRoutes = cachedRoutes.filter((r) => r.tripId === id).map((r) => r.id);
+    for (const p of delPois) {
+      for (const ref of p.photoRefs) {
+        await deletePhotoBlob(ref, settings);
+      }
+    }
     await db.transaction('rw', db.trips, db.pois, db.cachedRoutes, async () => {
       await db.trips.delete(id);
-      if (delPois.length) await db.pois.bulkDelete(delPois);
+      if (delPois.length) await db.pois.bulkDelete(delPois.map((p) => p.id));
       if (delRoutes.length) await db.cachedRoutes.bulkDelete(delRoutes);
     });
     const nextTrips = trips.filter((t) => t.id !== id);
@@ -314,6 +445,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       visited: false,
       note: '',
       photoRefs: [],
+      tel: c.tel,
+      businessHours: c.businessHours,
+      rating: c.rating,
+      remotePhotos: c.remotePhotos,
+      stayMinutes: 60,
       createdAt: Date.now(),
     };
     await db.pois.put(poi);
@@ -321,6 +457,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pois: [...s.pois, poi],
       selectedPoiId: poi.id,
       previewCandidate: null,
+      drawerExpanded: 'collapsed',
     }));
     get().flyTo(poi.lonWgs84, poi.latWgs84, Math.max(15, get().mapZoom));
     get().showToast(`已永久保存「${poi.name}」`, 'success');
@@ -343,6 +480,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       visited: false,
       note: input.note?.trim() ?? '',
       photoRefs: [],
+      stayMinutes: 45,
       createdAt: Date.now(),
     };
     await db.pois.put(poi);
@@ -350,9 +488,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       pois: [...s.pois, poi],
       selectedPoiId: poi.id,
       pendingPin: null,
+      drawerExpanded: 'collapsed',
     }));
     get().showToast(`已添加标点「${poi.name}」`, 'success');
     return poi;
+  },
+
+  addImportedPois: async (newPois) => {
+    if (newPois.length === 0) return;
+    await db.pois.bulkPut(newPois);
+    set((s) => ({ pois: [...s.pois, ...newPois] }));
+    get().fitToActivePois();
   },
 
   updatePoi: async (id, patch) => {
@@ -379,27 +525,53 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
 
-  deletePoi: async (id) => {
+  /** 删除单个 POI 并提供 4 秒撤销机会（未撤销后再物理清理照片文件） */
+  deletePoiWithUndo: async (id) => {
     const { pois, settings } = get();
     const target = pois.find((p) => p.id === id);
     if (!target) return;
-    for (const ref of target.photoRefs) {
-      await deletePhotoBlob(ref, settings);
-    }
+
     await db.pois.delete(id);
     const remaining = pois.filter((p) => p.id !== id);
-    // 重排行程序号
-    const sameTrip = getActiveTripPoisSorted(remaining, target.tripId).map((p, idx) => ({
+    const reindexed = getActiveTripPoisSorted(remaining, target.tripId).map((p, idx) => ({
       ...p,
       orderIndex: idx,
     }));
-    await db.pois.bulkPut(sameTrip);
-    const updatedMap = new Map(sameTrip.map((p) => [p.id, p]));
+    await db.pois.bulkPut(reindexed);
+    const reindexedMap = new Map(reindexed.map((p) => [p.id, p]));
+
     set((s) => ({
-      pois: remaining.map((p) => updatedMap.get(p.id) ?? p),
+      pois: remaining.map((p) => reindexedMap.get(p.id) ?? p),
       selectedPoiId: s.selectedPoiId === id ? null : s.selectedPoiId,
     }));
-    get().showToast(`已移除「${target.name}」`, 'info');
+
+    const timer = window.setTimeout(async () => {
+      pendingDeleteTimers.delete(id);
+      for (const ref of target.photoRefs) {
+        await deletePhotoBlob(ref, settings);
+      }
+    }, 4500);
+    pendingDeleteTimers.set(id, timer);
+
+    get().showToast(`已移除「${target.name}」`, 'info', {
+      label: '撤销',
+      durationMs: 4200,
+      onAction: () => {
+        const t = pendingDeleteTimers.get(id);
+        if (t !== undefined) {
+          window.clearTimeout(t);
+          pendingDeleteTimers.delete(id);
+        }
+        void (async () => {
+          await db.pois.put(target);
+          set((s) => ({
+            pois: [...s.pois, target],
+            selectedPoiId: target.id,
+          }));
+          get().showToast(`已恢复「${target.name}」`, 'success');
+        })();
+      },
+    });
   },
 
   addPoiPhoto: async (poiId, blob, ext = 'jpg') => {
@@ -483,7 +655,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   planActiveTripRoute: async (useGpsOrigin = false) => {
     const { activeTripId, pois, routeMode, settings, gpsPosition } = get();
     if (settings.networkMode === 'offline') {
-      get().showToast('当前为纯离线模式，请先切换为“混合”或“在线”以规划路网', 'error');
+      get().showToast('当前为仅离线模式，请切换为“自动”以规划路网', 'error');
       return;
     }
     const ordered = getActiveTripPoisSorted(pois, activeTripId);
@@ -501,7 +673,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         isPlanningRoute: false,
       }));
       get().fitToActivePois();
-      get().showToast(`路线已规划并离线缓存（${(route.totalDistanceM / 1000).toFixed(2)} km）`, 'success');
+      get().showToast(
+        `路线已规划并离线缓存（${(route.totalDistanceM / 1000).toFixed(2)} km）`,
+        'success'
+      );
     } catch (err) {
       set({ isPlanningRoute: false });
       get().showToast(err instanceof Error ? err.message : '路径规划失败', 'error');
@@ -515,6 +690,202 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ cachedRoutes: cachedRoutes.filter((r) => r.id !== targetId) });
     get().showToast('已清除当前模式缓存路线', 'info');
   },
+
+  openSingleRoutePreview: async (dest, mode = 'walking') => {
+    const { gpsPosition, mapCenterWgs84, settings } = get();
+    const origin = gpsPosition
+      ? { lon: gpsPosition.lonWgs84, lat: gpsPosition.latWgs84 }
+      : mapCenterWgs84;
+
+    set({
+      selectedPoiId: null,
+      drawerExpanded: 'collapsed',
+      panelOpen: false,
+      singleRoutePreview: {
+        destPoiId: dest.id,
+        destName: dest.name,
+        destCoord: dest.coord,
+        originCoord: origin,
+        mode,
+        options: [],
+        selectedOptionId: '',
+        loading: true,
+      },
+    });
+
+    if (settings.networkMode === 'offline') {
+      set((s) => ({
+        singleRoutePreview: s.singleRoutePreview
+          ? { ...s.singleRoutePreview, loading: false, error: '当前为仅离线模式，请切回“自动”规划路线' }
+          : null,
+      }));
+      return;
+    }
+
+    try {
+      const options = await planAmapSingleRoute(
+        origin,
+        dest.coord,
+        dest.id,
+        mode,
+        settings.amapWebKey
+      );
+      set((s) => ({
+        singleRoutePreview: s.singleRoutePreview
+          ? {
+              ...s.singleRoutePreview,
+              options,
+              selectedOptionId: options[0]?.id ?? '',
+              loading: false,
+            }
+          : null,
+      }));
+      if (options[0]?.segments[0]?.polylineWgs84.length) {
+        const pts = options[0].segments[0].polylineWgs84;
+        const lons = pts.map((p) => p[0]);
+        const lats = pts.map((p) => p[1]);
+        get().fitToBbox([
+          Math.min(...lons),
+          Math.min(...lats),
+          Math.max(...lons),
+          Math.max(...lats),
+        ]);
+      }
+    } catch (err) {
+      set((s) => ({
+        singleRoutePreview: s.singleRoutePreview
+          ? {
+              ...s.singleRoutePreview,
+              loading: false,
+              error: err instanceof Error ? err.message : '规划失败',
+            }
+          : null,
+      }));
+    }
+  },
+
+  switchSingleRouteMode: async (mode) => {
+    const cur = get().singleRoutePreview;
+    if (!cur) return;
+    await get().openSingleRoutePreview(
+      { id: cur.destPoiId, name: cur.destName, coord: cur.destCoord },
+      mode
+    );
+  },
+
+  selectSingleRouteOption: (optionId) =>
+    set((s) => ({
+      singleRoutePreview: s.singleRoutePreview
+        ? { ...s.singleRoutePreview, selectedOptionId: optionId }
+        : null,
+    })),
+
+  closeSingleRoutePreview: () => set({ singleRoutePreview: null }),
+
+  startNavigationFromPreview: () => {
+    const preview = get().singleRoutePreview;
+    if (!preview) return;
+    const chosen =
+      preview.options.find((o) => o.id === preview.selectedOptionId) ?? preview.options[0];
+    if (!chosen) return;
+    const route: CachedRoute = {
+      id: `single_${preview.destPoiId}_${preview.mode}`,
+      tripId: get().activeTripId,
+      mode: preview.mode,
+      waypointPoiIds: [preview.destPoiId],
+      totalDistanceM: chosen.distanceM,
+      totalDurationS: chosen.durationS,
+      segments: chosen.segments,
+      isSinglePoint: true,
+      transitSummary: chosen.transitSummary,
+      updatedAt: Date.now(),
+    };
+    set({
+      singleRoutePreview: null,
+      panelOpen: false,
+      drawerExpanded: 'collapsed',
+      selectedPoiId: null,
+      navigationSession: {
+        route,
+        destPoiId: preview.destPoiId,
+        destName: preview.destName,
+        destCoord: preview.destCoord,
+        followGps: true,
+        simulating: false,
+        startedAt: Date.now(),
+      },
+    });
+  },
+
+  startNavigationForActiveTrip: () => {
+    const { activeTripId, routeMode, cachedRoutes, pois } = get();
+    const tripPois = getActiveTripPoisSorted(pois, activeTripId);
+    const route = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
+    if (!route || tripPois.length === 0) {
+      get().showToast('请先规划路线后再启动导航', 'error');
+      return;
+    }
+    if (isRouteStale(route, tripPois)) {
+      get().showToast('路线已过期，请先重新规划', 'error');
+      return;
+    }
+    const lastPoi = tripPois[tripPois.length - 1];
+    set({
+      panelOpen: false,
+      drawerExpanded: 'collapsed',
+      selectedPoiId: null,
+      navigationSession: {
+        route,
+        destPoiId: lastPoi.id,
+        destName: lastPoi.name,
+        destCoord: { lon: lastPoi.lonWgs84, lat: lastPoi.latWgs84 },
+        followGps: true,
+        simulating: false,
+        startedAt: Date.now(),
+      },
+    });
+  },
+
+  updateNavigationSession: (patch) =>
+    set((s) => ({
+      navigationSession: s.navigationSession
+        ? { ...s.navigationSession, ...patch }
+        : null,
+    })),
+
+  recalculateNavigationRoute: async () => {
+    const nav = get().navigationSession;
+    const gps = get().gpsPosition;
+    if (!nav || !gps) return;
+    try {
+      const options = await planAmapSingleRoute(
+        { lon: gps.lonWgs84, lat: gps.latWgs84 },
+        nav.destCoord,
+        nav.destPoiId ?? 'dest',
+        nav.route.mode,
+        get().settings.amapWebKey
+      );
+      if (options[0]) {
+        set({
+          navigationSession: {
+            ...nav,
+            route: {
+              ...nav.route,
+              totalDistanceM: options[0].distanceM,
+              totalDurationS: options[0].durationS,
+              segments: options[0].segments,
+              updatedAt: Date.now(),
+            },
+          },
+        });
+        get().showToast('已根据当前位置重新规划路线', 'success');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : '重算失败', 'error');
+    }
+  },
+
+  stopNavigation: () => set({ navigationSession: null }),
 
   selectBaseLayer: async (layerId) => {
     const { layers, settings } = get();
@@ -570,6 +941,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.layers.delete(layerId);
     set((s) => ({ layers: s.layers.filter((l) => l.id !== layerId) }));
     get().showToast(`已删除自定义图层「${target.name}」`, 'info');
+  },
+
+  /** 方案 A：填入天地图 Token 后自动切换为天地图影像 + 天地图中文注记 */
+  activateTiandituDefault: async () => {
+    const { layers } = get();
+    const next = layers.map((l) => {
+      if (l.role === 'base') return { ...l, visible: l.id === 'tianditu-img-w' };
+      return { ...l, visible: l.id === 'tianditu-cia-w' };
+    });
+    await db.layers.bulkPut(next);
+    set({ layers: next });
+    get().showToast('已切换至天地图影像 + 中文注记 (WGS-84)', 'success');
   },
 
   createAndStartOfflineRegion: async (input) => {
@@ -641,6 +1024,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast(`已删除离线包「${target.name}」`, 'info');
   },
 
+  addImportedOfflineRegion: (region) =>
+    set((s) => ({ offlineRegions: [region, ...s.offlineRegions] })),
+
   loadDemoTripData: async () => {
     const { activeTripId, pois } = get();
     const tripPois = getActiveTripPoisSorted(pois, activeTripId);
@@ -648,7 +1034,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.pois.bulkPut(demoPois);
     set((s) => ({ pois: [...s.pois, ...demoPois] }));
     get().fitToActivePois();
-    get().showToast('已载入广州一日游示例点位（5 个高亮目标点）', 'success');
+    get().showToast('已载入广州一日游示例点位（5 个永久收藏点）', 'success');
   },
 
   clearDemoPois: async () => {

@@ -1,3 +1,4 @@
+import ScaleLine from 'ol/control/ScaleLine';
 import Feature from 'ol/Feature';
 import Map from 'ol/Map';
 import View from 'ol/View';
@@ -16,6 +17,8 @@ import XYZ from 'ol/source/XYZ';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 import { inverseFromLayerDatum, transformForLayerDatum } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
+import { computePoiRenderMode } from '../geo/lod';
+import { findAncestorTileCrop } from '../geo/overzoom';
 import { buildTileUrl } from '../services/wmts';
 import { getTileBlob, putTileBlob } from '../storage/blobAdapter';
 import type {
@@ -37,9 +40,9 @@ const OFFLINE_PLACEHOLDER_DATA_URL = (() => {
   c.height = 256;
   const ctx = c.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = '#e2e8f0';
+  ctx.fillStyle = '#f1f5f9';
   ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1;
   for (let i = 0; i <= 256; i += 64) {
     ctx.beginPath();
@@ -51,18 +54,74 @@ const OFFLINE_PLACEHOLDER_DATA_URL = (() => {
     ctx.lineTo(256, i);
     ctx.stroke();
   }
-  ctx.fillStyle = '#64748b';
-  ctx.font = '12px sans-serif';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('离线未缓存区域', 128, 128);
+  ctx.fillText('离线未下载区域', 128, 128);
   return c.toDataURL('image/png');
 })();
+
+async function renderOverzoomFromAncestor(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: AppSettings
+): Promise<string | null> {
+  if (typeof document === 'undefined') return null;
+  for (let dz = 1; dz <= 5; dz++) {
+    const ancestorZ = z - dz;
+    if (ancestorZ < 0) break;
+    const crop = findAncestorTileCrop(z, x, y, ancestorZ);
+    if (!crop) continue;
+    const blob = await getTileBlob(layerId, crop.z, crop.x, crop.y, ext, settings);
+    if (!blob) continue;
+
+    try {
+      const bmp = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bmp.close();
+        continue;
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(
+        bmp,
+        crop.sx * bmp.width,
+        crop.sy * bmp.height,
+        crop.sw * bmp.width,
+        crop.sh * bmp.height,
+        0,
+        0,
+        256,
+        256
+      );
+      bmp.close();
+      return canvas.toDataURL('image/png');
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
 
 export interface MapCallbacks {
   onSelectPoi: (poiId: string | null) => void;
   onLongPressMap: (coordWgs84: CoordinateWgs84) => void;
   onBoxDrawn: (bboxWgs84: BBoxWgs84) => void;
-  onViewChange: (centerWgs84: CoordinateWgs84, zoom: number) => void;
+  onViewChange: (centerWgs84: CoordinateWgs84, zoom: number, rotationRad: number) => void;
+}
+
+export interface MapRouteSyncPayload {
+  activeTripRoute?: CachedRoute;
+  activeTripRouteStale?: boolean;
+  previewRoute?: CachedRoute;
+  navRoute?: CachedRoute;
+  navDestPoiId?: string;
 }
 
 export class MapController {
@@ -96,7 +155,7 @@ export class MapController {
         const label = feat.get('label') as string | undefined;
         return new Style({
           stroke: new Stroke({
-            color: 'rgba(249, 115, 22, 0.75)',
+            color: 'rgba(249, 115, 22, 0.72)',
             width: 2.5,
             lineDash: [8, 7],
           }),
@@ -105,8 +164,8 @@ export class MapController {
                 text: label,
                 font: '600 11px sans-serif',
                 fill: new Fill({ color: '#9a3412' }),
-                backgroundFill: new Fill({ color: 'rgba(255,255,255,0.88)' }),
-                backgroundStroke: new Stroke({ color: 'rgba(249,115,22,0.5)', width: 1 }),
+                backgroundFill: new Fill({ color: 'rgba(255,255,255,0.9)' }),
+                backgroundStroke: new Stroke({ color: 'rgba(249,115,22,0.45)', width: 1 }),
                 padding: [2, 5, 2, 5],
               })
             : undefined,
@@ -117,14 +176,47 @@ export class MapController {
     const routeLayer = new VectorLayer({
       source: this.routeSource,
       zIndex: 25,
-      style: [
-        new Style({
-          stroke: new Stroke({ color: 'rgba(255, 255, 255, 0.95)', width: 9, lineCap: 'round', lineJoin: 'round' }),
-        }),
-        new Style({
-          stroke: new Stroke({ color: '#0284c7', width: 5.5, lineCap: 'round', lineJoin: 'round' }),
-        }),
-      ],
+      style: (feat) => {
+        const stale = Boolean(feat.get('stale'));
+        const kind = feat.get('kind') as string | undefined;
+        if (stale) {
+          return [
+            new Style({
+              stroke: new Stroke({
+                color: 'rgba(255,255,255,0.7)',
+                width: 6,
+                lineDash: [10, 8],
+              }),
+            }),
+            new Style({
+              stroke: new Stroke({
+                color: '#94a3b8',
+                width: 3.5,
+                lineDash: [10, 8],
+              }),
+            }),
+          ];
+        }
+        const mainColor = kind === 'nav' ? '#10b981' : '#0284c7';
+        return [
+          new Style({
+            stroke: new Stroke({
+              color: 'rgba(255, 255, 255, 0.96)',
+              width: kind === 'nav' ? 10 : 8.5,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }),
+          }),
+          new Style({
+            stroke: new Stroke({
+              color: mainColor,
+              width: kind === 'nav' ? 6.5 : 5,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }),
+          }),
+        ];
+      },
     });
 
     const bboxLayer = new VectorLayer({
@@ -139,7 +231,7 @@ export class MapController {
     const poiLayer = new VectorLayer({
       source: this.poiSource,
       zIndex: 40,
-      style: (feat) => this.buildPoiStyle(feat as Feature),
+      style: (feat, resolution) => this.buildPoiStyle(feat as Feature, resolution),
     });
 
     const previewLayer = new VectorLayer({
@@ -175,7 +267,7 @@ export class MapController {
         }
         return new Style({
           image: new CircleStyle({
-            radius: 7.5,
+            radius: 8,
             fill: new Fill({ color: '#2563eb' }),
             stroke: new Stroke({ color: '#ffffff', width: 3 }),
           }),
@@ -186,6 +278,13 @@ export class MapController {
     this.map = new Map({
       target,
       layers: [chainLayer, routeLayer, bboxLayer, poiLayer, previewLayer, gpsLayer],
+      controls: [
+        new ScaleLine({
+          units: 'metric',
+          bar: false,
+          minWidth: 64,
+        }),
+      ],
       view: new View({
         center: fromLonLat([113.314, 23.112]),
         zoom: 13,
@@ -208,30 +307,56 @@ export class MapController {
     this.bindMapEvents();
   }
 
-  private buildPoiStyle(feat: Feature): Style[] {
+  private buildPoiStyle(feat: Feature, resolution: number): Style[] {
+    const view = this.map.getView();
+    const zoom = view.getZoomForResolution(resolution) ?? view.getZoom() ?? 13;
     const visited = Boolean(feat.get('visited'));
     const selected = Boolean(feat.get('selected'));
-    const orderLabel = String(feat.get('orderLabel') ?? '');
-    const name = String(feat.get('name') ?? '');
     const isCurrentTrip = Boolean(feat.get('isCurrentTrip'));
+    const isNavigatingTarget = Boolean(feat.get('isNavigatingTarget'));
+    const revealZoom = this.settingsRef.poiRevealZoom ?? 13;
 
-    const fillColor = visited ? '#10b981' : isCurrentTrip ? '#f97316' : '#64748b';
-    const haloColor = visited ? 'rgba(16,185,129,0.28)' : 'rgba(249,115,22,0.32)';
-    const radius = selected ? 15 : isCurrentTrip ? 12.5 : 10;
+    const mode = computePoiRenderMode({
+      zoom,
+      revealZoom,
+      isSelected: selected,
+      isActiveTrip: isCurrentTrip,
+      isNavigatingTarget,
+    });
 
-    const styles: Style[] = [];
-    if (selected || isCurrentTrip) {
-      styles.push(
+    if (mode === 'hidden') return [];
+
+    const fillColor = visited ? '#10b981' : isCurrentTrip ? '#f97316' : '#0284c7';
+    const haloColor = visited
+      ? 'rgba(16,185,129,0.28)'
+      : isCurrentTrip
+      ? 'rgba(249,115,22,0.32)'
+      : 'rgba(2,132,199,0.28)';
+
+    // 低缩放简洁圆点态（不堆满文字）
+    if (mode === 'dot') {
+      return [
         new Style({
           image: new CircleStyle({
-            radius: selected ? radius + 8 : radius + 5,
-            fill: new Fill({ color: haloColor }),
+            radius: isCurrentTrip ? 6.5 : 5,
+            fill: new Fill({ color: fillColor }),
+            stroke: new Stroke({ color: '#ffffff', width: 2 }),
           }),
-        })
-      );
+        }),
+      ];
     }
 
-    styles.push(
+    const orderLabel = String(feat.get('orderLabel') ?? '');
+    const name = String(feat.get('name') ?? '');
+    const radius = selected || isNavigatingTarget ? 15 : isCurrentTrip ? 12.5 : 11;
+
+    const styles: Style[] = [
+      new Style({
+        image: new CircleStyle({
+          radius: selected || isNavigatingTarget ? radius + 8 : radius + 4.5,
+          fill: new Fill({ color: haloColor }),
+        }),
+      }),
       new Style({
         image: new CircleStyle({
           radius,
@@ -239,24 +364,21 @@ export class MapController {
           stroke: new Stroke({ color: '#ffffff', width: selected ? 3.5 : 2.5 }),
         }),
         text: new Text({
-          text: visited ? `✓` : orderLabel,
+          text: visited ? '✓' : isCurrentTrip ? orderLabel : '★',
           font: 'bold 11px sans-serif',
           fill: new Fill({ color: '#ffffff' }),
         }),
-      })
-    );
-
-    styles.push(
+      }),
       new Style({
         text: new Text({
           text: name,
           offsetY: -(radius + 13),
-          font: selected ? '700 13px sans-serif' : '600 12px sans-serif',
+          font: selected || isNavigatingTarget ? '700 13px sans-serif' : '600 12px sans-serif',
           fill: new Fill({ color: visited ? '#065f46' : '#0f172a' }),
           stroke: new Stroke({ color: 'rgba(255,255,255,0.96)', width: 4 }),
         }),
-      })
-    );
+      }),
+    ];
 
     return styles;
   }
@@ -300,7 +422,6 @@ export class MapController {
     viewport.addEventListener('pointercancel', cancelLongPress);
     viewport.addEventListener('pointerleave', cancelLongPress);
 
-    // 桌面端右键也可快速扎针
     viewport.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (this.dragBox.getActive()) return;
@@ -328,7 +449,7 @@ export class MapController {
           }
           return false;
         },
-        { hitTolerance: 8 }
+        { hitTolerance: 10 }
       );
       this.callbacks.onSelectPoi(hitPoiId);
     });
@@ -339,7 +460,7 @@ export class MapController {
       if (!center) return;
       const [lon, lat] = toLonLat(center);
       const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
-      this.callbacks.onViewChange(wgs, view.getZoom() ?? 13);
+      this.callbacks.onViewChange(wgs, view.getZoom() ?? 13, view.getRotation() ?? 0);
     });
   }
 
@@ -348,15 +469,12 @@ export class MapController {
     return fromLonLat([shifted.lon, shifted.lat]);
   }
 
-  /**
-   * 同步底图与注记叠加层，以及网络模式/Token 设置
-   */
   syncLayers(layers: LayerConfig[], settings: AppSettings): void {
     this.settingsRef = settings;
     const activeBase = layers.find((l) => l.role === 'base' && l.visible);
     this.currentDatum = activeBase?.datum ?? 'WGS84';
 
-    const sig = `${settings.networkMode}|${settings.tiandituToken}|${layers
+    const sig = `${settings.networkMode}|${settings.tiandituToken}|${settings.poiRevealZoom}|${layers
       .map((l) => `${l.id}:${l.url}:${l.role}:${l.visible}:${l.opacity}`)
       .join(';')}`;
 
@@ -396,9 +514,19 @@ export class MapController {
             return;
           }
 
+          const fallbackToOverzoomOrPlaceholder = () => {
+            renderOverzoomFromAncestor(cfg.id, z, x, y, ext, this.settingsRef)
+              .then((dataUrl) => {
+                img.src = dataUrl || OFFLINE_PLACEHOLDER_DATA_URL;
+              })
+              .catch(() => {
+                img.src = OFFLINE_PLACEHOLDER_DATA_URL;
+              });
+          };
+
           const loadOnlineWithOptionalCache = () => {
             if (!src) {
-              img.src = OFFLINE_PLACEHOLDER_DATA_URL;
+              fallbackToOverzoomOrPlaceholder();
               return;
             }
             if (!this.settingsRef.autoCacheViewedTiles) {
@@ -419,15 +547,9 @@ export class MapController {
                 void putTileBlob(cfg.id, z, x, y, ext, blob, this.settingsRef);
               })
               .catch(() => {
-                // 无 CORS 头或断网时退回直接 img.src
                 img.src = src;
               });
           };
-
-          if (mode === 'online') {
-            loadOnlineWithOptionalCache();
-            return;
-          }
 
           getTileBlob(cfg.id, z, x, y, ext, this.settingsRef)
             .then((cached) => {
@@ -438,14 +560,14 @@ export class MapController {
                 img.addEventListener('error', cleanup, { once: true });
                 img.src = objUrl;
               } else if (mode === 'offline') {
-                img.src = OFFLINE_PLACEHOLDER_DATA_URL;
+                fallbackToOverzoomOrPlaceholder();
               } else {
                 loadOnlineWithOptionalCache();
               }
             })
             .catch(() => {
               if (mode === 'offline') {
-                img.src = OFFLINE_PLACEHOLDER_DATA_URL;
+                fallbackToOverzoomOrPlaceholder();
               } else {
                 loadOnlineWithOptionalCache();
               }
@@ -469,27 +591,25 @@ export class MapController {
         existing.setZIndex(cfg.role === 'base' ? 1 : 10);
       }
     });
+
+    // 刷新 POI 样式以应用新的 poiRevealZoom
+    this.poiSource.changed();
   }
 
   syncPoisAndRoute(
     allPois: SavedPoi[],
     activeTripId: string,
-    showAllTrips: boolean,
     selectedPoiId: string | null,
-    activeRoute: CachedRoute | undefined,
+    routePayload: MapRouteSyncPayload,
     previewCandidate: SearchPoiCandidate | null
   ): void {
-    // 1) POI 高亮点
+    // 永久保存的全部 POI 均加入图层，由 style 里的 LOD 控制缩放显隐
     this.poiSource.clear();
-    const visiblePois = showAllTrips
-      ? allPois
-      : allPois.filter((p) => p.tripId === activeTripId);
-
     const activeSorted = allPois
       .filter((p) => p.tripId === activeTripId)
       .sort((a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt);
 
-    for (const p of visiblePois) {
+    for (const p of allPois) {
       const f = new Feature({
         geometry: new Point(this.toMapCoord(p.lonWgs84, p.latWgs84)),
         poiId: p.id,
@@ -497,14 +617,16 @@ export class MapController {
         visited: p.visited,
         selected: p.id === selectedPoiId,
         isCurrentTrip: p.tripId === activeTripId,
+        isNavigatingTarget: p.id === routePayload.navDestPoiId,
         orderLabel: String(p.orderIndex + 1),
       });
       this.poiSource.addFeature(f);
     }
 
-    // 2) 串行虚线（当没有真实路网路线时展示直线距离示意）
+    // 串行虚线（无路网或无单点/导航预览时显示当前行程直线距离示意）
     this.chainSource.clear();
-    if (!activeRoute && activeSorted.length >= 2) {
+    const displayRoute = routePayload.navRoute ?? routePayload.previewRoute ?? routePayload.activeTripRoute;
+    if (!displayRoute && activeSorted.length >= 2) {
       for (let i = 1; i < activeSorted.length; i++) {
         const a = activeSorted[i - 1];
         const b = activeSorted[i];
@@ -525,21 +647,32 @@ export class MapController {
       }
     }
 
-    // 3) 已规划高德路网折线
+    // 路网折线（优先导航 > 单点预览 > 行程缓存路线）
     this.routeSource.clear();
-    if (activeRoute) {
-      for (const seg of activeRoute.segments) {
+    const drawRoute = (route: CachedRoute | undefined, kind: string, stale = false) => {
+      if (!route) return;
+      for (const seg of route.segments) {
         if (seg.polylineWgs84.length < 2) continue;
         const coords = seg.polylineWgs84.map(([lon, lat]) => this.toMapCoord(lon, lat));
         this.routeSource.addFeature(
           new Feature({
             geometry: new LineString(coords),
+            kind,
+            stale,
           })
         );
       }
+    };
+
+    if (routePayload.navRoute) {
+      drawRoute(routePayload.navRoute, 'nav', false);
+    } else if (routePayload.previewRoute) {
+      drawRoute(routePayload.previewRoute, 'preview', false);
+    } else {
+      drawRoute(routePayload.activeTripRoute, 'trip', Boolean(routePayload.activeTripRouteStale));
     }
 
-    // 4) 搜索预览临时点
+    // 搜索预览临时点
     this.previewSource.clear();
     if (previewCandidate) {
       this.previewSource.addFeature(
@@ -572,7 +705,6 @@ export class MapController {
           [sw[0], sw[1]],
         ],
       ]);
-      // 使用近似包围框圆度视觉指示
       this.gpsSource.addFeature(new Feature({ geometry: ring, kind: 'accuracy' }));
     }
     this.gpsSource.addFeature(new Feature({ geometry: new Point(center), kind: 'dot' }));
@@ -598,8 +730,18 @@ export class MapController {
     this.map.getView().animate({
       center: this.toMapCoord(lonWgs84, latWgs84),
       zoom: zoom ?? this.map.getView().getZoom(),
-      duration: 420,
+      duration: 380,
     });
+  }
+
+  zoomBy(delta: number): void {
+    const view = this.map.getView();
+    const cur = view.getZoom() ?? 13;
+    view.animate({ zoom: Math.max(3, Math.min(20, cur + delta)), duration: 220 });
+  }
+
+  resetNorth(): void {
+    this.map.getView().animate({ rotation: 0, duration: 260 });
   }
 
   fitToPois(pois: SavedPoi[]): void {
@@ -611,7 +753,7 @@ export class MapController {
     const ext = boundingExtent(pois.map((p) => this.toMapCoord(p.lonWgs84, p.latWgs84)));
     this.map.getView().fit(ext, {
       padding: [90, 60, 120, 60],
-      duration: 480,
+      duration: 440,
       maxZoom: 16,
     });
   }
@@ -623,6 +765,33 @@ export class MapController {
       padding: [80, 60, 100, 60],
       duration: 420,
     });
+  }
+
+  /** 安全尝试导出当前地图合成画面 DataURL（遇到 CORS 污染时返回 null） */
+  captureSnapshotDataUrl(): string | null {
+    try {
+      const size = this.map.getSize();
+      if (!size) return null;
+      const mapCanvas = document.createElement('canvas');
+      mapCanvas.width = size[0];
+      mapCanvas.height = size[1];
+      const ctx = mapCanvas.getContext('2d');
+      if (!ctx) return null;
+      const viewport = this.map.getViewport();
+      if (!viewport) return null;
+      const canvases = viewport.querySelectorAll('.ol-layer canvas');
+      canvases.forEach((canvasEl) => {
+        const c = canvasEl as HTMLCanvasElement;
+        if (c.width === 0 || c.height === 0) return;
+        const opacity = c.parentElement?.style.opacity || c.style.opacity;
+        ctx.globalAlpha = opacity === '' ? 1 : Number(opacity);
+        ctx.drawImage(c, 0, 0, mapCanvas.width, mapCanvas.height);
+      });
+      ctx.globalAlpha = 1;
+      return mapCanvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
   }
 
   updateSize(): void {

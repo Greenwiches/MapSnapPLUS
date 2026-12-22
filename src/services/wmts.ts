@@ -17,6 +17,8 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
     attribution: 'Tiles © Esri',
     avgTileKb: 22,
     maxZoom: 18,
+    downloadPolicy: 'restricted',
+    policyNote: 'Esri 免费影像限制大批量下载，离线限制 ≤ Z15 且单次 ≤ 400 张；大范围建议改用天地图或自有 WMTS',
   },
   {
     id: 'carto-voyager',
@@ -47,6 +49,8 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
     attribution: '© OpenStreetMap contributors',
     avgTileKb: 18,
     maxZoom: 19,
+    downloadPolicy: 'restricted',
+    policyNote: 'OSM 官方瓦片条款禁止批量抓取，离线限制 ≤ Z15 且单次 ≤ 400 张；请改用天地图或自定义 WMTS',
   },
   {
     id: 'tianditu-img-w',
@@ -70,6 +74,7 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
     requiresTiandituToken: true,
     avgTileKb: 24,
     maxZoom: 18,
+    downloadPolicy: 'standard',
   },
   {
     id: 'tianditu-vec-w',
@@ -108,6 +113,8 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
     attribution: 'Labels © Esri',
     avgTileKb: 7,
     maxZoom: 18,
+    downloadPolicy: 'restricted',
+    policyNote: 'Esri 注记为英文/拼音，建议在设置填入免费天地图 Token 解锁中文注记',
   },
   {
     id: 'tianditu-cia-w',

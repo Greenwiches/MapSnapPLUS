@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { isRouteStale } from '../geo/routeState';
 import { MapController } from '../map/MapController';
-import { useAppStore } from '../store/useAppStore';
+import { getActiveTripPoisSorted, useAppStore } from '../store/useAppStore';
+import type { CachedRoute } from '../types/models';
+
+export const activeMapControllerRef: { current: MapController | null } = { current: null };
 
 export function MapCanvas() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -14,6 +18,8 @@ export function MapCanvas() {
   const cachedRoutes = useAppStore((s) => s.cachedRoutes);
   const routeMode = useAppStore((s) => s.routeMode);
   const previewCandidate = useAppStore((s) => s.previewCandidate);
+  const singleRoutePreview = useAppStore((s) => s.singleRoutePreview);
+  const navigationSession = useAppStore((s) => s.navigationSession);
   const gpsPosition = useAppStore((s) => s.gpsPosition);
   const drawBoxMode = useAppStore((s) => s.drawBoxMode);
   const pendingBbox = useAppStore((s) => s.pendingBbox);
@@ -38,9 +44,10 @@ export function MapCanvas() {
         setDrawBoxMode(false);
         showToast('已框选离线下载区域，请调整缩放层级后开始下载', 'success');
       },
-      onViewChange: (center, zoom) => setMapViewState(center, zoom),
+      onViewChange: (center, zoom, rotation) => setMapViewState(center, zoom, rotation),
     });
     controllerRef.current = controller;
+    activeMapControllerRef.current = controller;
 
     const ro = new ResizeObserver(() => {
       controller.updateSize();
@@ -51,6 +58,7 @@ export function MapCanvas() {
       ro.disconnect();
       controller.dispose();
       controllerRef.current = null;
+      activeMapControllerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -60,16 +68,51 @@ export function MapCanvas() {
   }, [layers, settings]);
 
   useEffect(() => {
-    const activeRoute = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
+    const activeTripRoute = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
+    const orderedTripPois = getActiveTripPoisSorted(pois, activeTripId);
+    const stale = isRouteStale(activeTripRoute, orderedTripPois);
+
+    let previewRoute: CachedRoute | undefined;
+    if (singleRoutePreview && singleRoutePreview.options.length > 0) {
+      const opt =
+        singleRoutePreview.options.find((o) => o.id === singleRoutePreview.selectedOptionId) ??
+        singleRoutePreview.options[0];
+      previewRoute = {
+        id: 'preview_tmp',
+        tripId: activeTripId,
+        mode: singleRoutePreview.mode,
+        waypointPoiIds: [singleRoutePreview.destPoiId],
+        totalDistanceM: opt.distanceM,
+        totalDurationS: opt.durationS,
+        segments: opt.segments,
+        isSinglePoint: true,
+        updatedAt: Date.now(),
+      };
+    }
+
     controllerRef.current?.syncPoisAndRoute(
       pois,
       activeTripId,
-      settings.showAllTripsOnMap,
       selectedPoiId,
-      activeRoute,
+      {
+        activeTripRoute,
+        activeTripRouteStale: stale,
+        previewRoute,
+        navRoute: navigationSession?.route,
+        navDestPoiId: navigationSession?.destPoiId,
+      },
       previewCandidate
     );
-  }, [pois, activeTripId, settings.showAllTripsOnMap, selectedPoiId, cachedRoutes, routeMode, previewCandidate]);
+  }, [
+    pois,
+    activeTripId,
+    selectedPoiId,
+    cachedRoutes,
+    routeMode,
+    previewCandidate,
+    singleRoutePreview,
+    navigationSession,
+  ]);
 
   useEffect(() => {
     controllerRef.current?.syncGps(gpsPosition);
@@ -92,6 +135,10 @@ export function MapCanvas() {
       controllerRef.current.fitToPois(tripPois);
     } else if (mapCommand.type === 'fitBbox') {
       controllerRef.current.fitToBbox(mapCommand.bbox);
+    } else if (mapCommand.type === 'zoomBy') {
+      controllerRef.current.zoomBy(mapCommand.delta);
+    } else if (mapCommand.type === 'resetNorth') {
+      controllerRef.current.resetNorth();
     }
     clearMapCommand();
   }, [mapCommand, pois, activeTripId, clearMapCommand]);

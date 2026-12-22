@@ -1,26 +1,21 @@
 import { useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
-import {
-  Download,
-  FileOutput,
-  Layers,
-  LocateFixed,
-  Maximize2,
-  Settings,
-} from 'lucide-react';
+import { Compass, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 export function MapFloatingControls() {
   const watchIdRef = useRef<string | number | null>(null);
 
-  const activeTab = useAppStore((s) => s.activeTab);
   const isTrackingGps = useAppStore((s) => s.isTrackingGps);
-  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const mapZoom = useAppStore((s) => s.mapZoom);
+  const mapRotationRad = useAppStore((s) => s.mapRotationRad);
   const fitToActivePois = useAppStore((s) => s.fitToActivePois);
   const setGpsPosition = useAppStore((s) => s.setGpsPosition);
   const setIsTrackingGps = useAppStore((s) => s.setIsTrackingGps);
   const flyTo = useAppStore((s) => s.flyTo);
+  const zoomBy = useAppStore((s) => s.zoomBy);
+  const resetNorth = useAppStore((s) => s.resetNorth);
   const showToast = useAppStore((s) => s.showToast);
 
   const handleLocate = async () => {
@@ -94,41 +89,47 @@ export function MapFloatingControls() {
         : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/80 hover:bg-slate-50'
     }`;
 
+  const rotationDeg = (mapRotationRad * 180) / Math.PI;
+  const showCompass = Math.abs(rotationDeg) > 1;
+
   return (
-    <div className="flex flex-col gap-2 z-20">
-      <button
-        type="button"
-        onClick={() => setActiveTab('layers')}
-        title="底图与注记图层"
-        className={btnCls(activeTab === 'layers')}
-      >
-        <Layers className="w-4 h-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => setActiveTab('offline')}
-        title="离线瓦片下载"
-        className={btnCls(activeTab === 'offline')}
-      >
-        <Download className="w-4 h-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => setActiveTab('export')}
-        title="导出至 ArcGIS"
-        className={btnCls(activeTab === 'export')}
-      >
-        <FileOutput className="w-4 h-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => setActiveTab('settings')}
-        title="API Key 与存储设置"
-        className={btnCls(activeTab === 'settings')}
-      >
-        <Settings className="w-4 h-4" />
-      </button>
-      <div className="h-px bg-slate-300/60 mx-1" />
+    <div className="flex flex-col items-center gap-2 z-20">
+      {showCompass && (
+        <button
+          type="button"
+          onClick={resetNorth}
+          title="复位正北"
+          className={btnCls(false)}
+        >
+          <Compass
+            className="w-5 h-5 text-rose-500 transition-transform"
+            style={{ transform: `rotate(${rotationDeg}deg)` }}
+          />
+        </button>
+      )}
+
+      <div className="flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-md border border-slate-200/80 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => zoomBy(1)}
+          title="放大"
+          className="w-10 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 border-b border-slate-200/70"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+        <div className="w-10 py-1 text-center text-[10px] font-bold text-slate-500 bg-slate-50/70 border-b border-slate-200/70">
+          Z{Math.round(mapZoom)}
+        </div>
+        <button
+          type="button"
+          onClick={() => zoomBy(-1)}
+          title="缩小"
+          className="w-10 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100"
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+      </div>
+
       <button
         type="button"
         onClick={fitToActivePois}
@@ -137,6 +138,7 @@ export function MapFloatingControls() {
       >
         <Maximize2 className="w-4 h-4" />
       </button>
+
       <button
         type="button"
         onClick={() => void handleLocate()}

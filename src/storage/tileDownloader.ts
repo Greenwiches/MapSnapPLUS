@@ -1,7 +1,8 @@
+import JSZip from 'jszip';
 import { iterateTilesInBbox } from '../geo/tileMath';
 import { buildTileUrl } from '../services/wmts';
 import type { AppSettings, LayerConfig, OfflineRegion } from '../types/models';
-import { deleteTileBlob, hasTileBlob, putTileBlob } from './blobAdapter';
+import { deleteTileBlob, getTileBlob, hasTileBlob, putTileBlob } from './blobAdapter';
 import { db } from './db';
 
 interface ActiveTaskHandle {
@@ -169,4 +170,82 @@ export async function deleteRegionWithTiles(
   }
 
   await db.offlineRegions.delete(region.id);
+}
+
+/**
+ * 将某个离线区域包及其已下载瓦片导出为便携 .zip 归档
+ */
+export async function exportOfflineRegionArchive(
+  region: OfflineRegion,
+  layers: LayerConfig[],
+  settings: AppSettings
+): Promise<{ filename: string; data: Uint8Array; tileCount: number }> {
+  const zip = new JSZip();
+  zip.file('region.json', JSON.stringify(region, null, 2));
+  let count = 0;
+
+  for (const lid of region.layerIds) {
+    const layer = layers.find((l) => l.id === lid);
+    const ext = layer?.tileExt || 'png';
+    for (const t of iterateTilesInBbox(region.bboxWgs84, region.minZoom, region.maxZoom)) {
+      const blob = await getTileBlob(lid, t.z, t.x, t.y, ext, settings);
+      if (blob) {
+        zip.file(`tiles/${lid}/${t.z}/${t.x}/${t.y}.${ext}`, await blob.arrayBuffer());
+        count++;
+      }
+    }
+  }
+
+  const data = await zip.generateAsync({ type: 'uint8array' });
+  const safeName = region.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'offline_region';
+  return { filename: `MapSnapTiles_${safeName}.zip`, data, tileCount: count };
+}
+
+/**
+ * 导入便携离线瓦片包 .zip
+ */
+export async function importOfflineRegionArchive(
+  zipBytes: Uint8Array,
+  settings: AppSettings
+): Promise<OfflineRegion> {
+  const zip = await JSZip.loadAsync(zipBytes);
+  const metaFile = zip.file('region.json');
+  if (!metaFile) {
+    throw new Error('无效瓦片包：未找到 region.json');
+  }
+  const meta = JSON.parse(await metaFile.async('string')) as OfflineRegion;
+  let importedTiles = 0;
+  let totalBytes = 0;
+
+  const entries = Object.keys(zip.files).filter((k) => k.startsWith('tiles/') && !zip.files[k].dir);
+  for (const path of entries) {
+    // tiles/{layerId}/{z}/{x}/{y}.{ext}
+    const parts = path.split('/');
+    if (parts.length !== 5) continue;
+    const [, layerId, zStr, xStr, filePart] = parts;
+    const dotIdx = filePart.lastIndexOf('.');
+    const yStr = dotIdx >= 0 ? filePart.slice(0, dotIdx) : filePart;
+    const ext = dotIdx >= 0 ? filePart.slice(dotIdx + 1) : 'png';
+    const z = Number(zStr);
+    const x = Number(xStr);
+    const y = Number(yStr);
+    if (!Number.isFinite(z) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const buf = await zip.files[path].async('arraybuffer');
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const blob = new Blob([buf], { type: mime });
+    await putTileBlob(layerId, z, x, y, ext, blob, settings);
+    importedTiles++;
+    totalBytes += blob.size;
+  }
+
+  const saved: OfflineRegion = {
+    ...meta,
+    id: `imp_reg_${Date.now()}`,
+    downloadedCount: importedTiles,
+    sizeBytes: totalBytes,
+    status: 'completed',
+    updatedAt: Date.now(),
+  };
+  await db.offlineRegions.put(saved);
+  return saved;
 }

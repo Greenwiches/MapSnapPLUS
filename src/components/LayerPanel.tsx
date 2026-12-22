@@ -12,6 +12,8 @@ export function LayerPanel() {
   const setLayerOpacity = useAppStore((s) => s.setLayerOpacity);
   const addCustomLayer = useAppStore((s) => s.addCustomLayer);
   const deleteCustomLayer = useAppStore((s) => s.deleteCustomLayer);
+  const activateTiandituDefault = useAppStore((s) => s.activateTiandituDefault);
+  const openTab = useAppStore((s) => s.openTab);
   const showToast = useAppStore((s) => s.showToast);
 
   const [showAdd, setShowAdd] = useState(false);
@@ -75,10 +77,22 @@ export function LayerPanel() {
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-700">底图选择（单选）</h3>
-          {!settings.tiandituToken.trim() && (
-            <span className="text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-              天地图需填 Token
-            </span>
+          {!settings.tiandituToken.trim() ? (
+            <button
+              type="button"
+              onClick={() => openTab('settings')}
+              className="text-[10px] font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded"
+            >
+              填天地图 Token 解锁中文注记
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void activateTiandituDefault()}
+              className="text-[10px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded"
+            >
+              一键切天地图中文
+            </button>
           )}
         </div>
         <div className="space-y-1.5">

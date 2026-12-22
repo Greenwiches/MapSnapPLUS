@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Loader2, MapPinPlus, X } from 'lucide-react';
-import { formatCoord } from '../geo/crs';
+import { Copy, Loader2, MapPinPlus, Navigation, X } from 'lucide-react';
+import { formatCoord, wgs84ToGcj02 } from '../geo/crs';
 import { reverseGeocodeAmap } from '../services/amap';
 import { useAppStore } from '../store/useAppStore';
 
@@ -9,6 +9,8 @@ export function ManualPinModal() {
   const settings = useAppStore((s) => s.settings);
   const setPendingPin = useAppStore((s) => s.setPendingPin);
   const addManualPoi = useAppStore((s) => s.addManualPoi);
+  const openSingleRoutePreview = useAppStore((s) => s.openSingleRoutePreview);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('自定义标点');
@@ -38,6 +40,24 @@ export function ManualPinModal() {
 
   if (!pendingPin) return null;
 
+  const gcj = wgs84ToGcj02(pendingPin.lonWgs84, pendingPin.latWgs84);
+
+  const copyCoords = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`已复制坐标：${text}`, 'success');
+    } catch {
+      showToast('复制失败，请手动选中复制', 'error');
+    }
+  };
+
+  const handleGoHere = () => {
+    const destName = name.trim() || `所选位置`;
+    const coord = { lon: pendingPin.lonWgs84, lat: pendingPin.latWgs84 };
+    setPendingPin(null);
+    void openSingleRoutePreview({ id: `tmp_${Date.now()}`, name: destName, coord });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await addManualPoi({
@@ -59,7 +79,7 @@ export function ManualPinModal() {
         <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <MapPinPlus className="w-4 h-4 text-orange-500" />
-            <span>手动扎针添加目标点</span>
+            <span>位置信息与手动扎针</span>
           </div>
           <button
             type="button"
@@ -71,9 +91,36 @@ export function ManualPinModal() {
         </div>
 
         <div className="p-4 space-y-3">
-          <div className="text-[11px] text-slate-500 bg-slate-50 rounded-lg px-3 py-1.5 flex items-center justify-between">
-            <span>WGS-84：{formatCoord(pendingPin.lonWgs84, pendingPin.latWgs84, 6)}</span>
-            {loadingGeo && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />}
+          <div className="text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">
+                <b>WGS-84</b>：{formatCoord(pendingPin.lonWgs84, pendingPin.latWgs84, 6)}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                {loadingGeo && <Loader2 className="w-3 h-3 animate-spin text-sky-600" />}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyCoords(formatCoord(pendingPin.lonWgs84, pendingPin.latWgs84, 6))
+                  }
+                  className="text-sky-600 hover:text-sky-800 p-0.5"
+                  title="复制 WGS-84 坐标"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-slate-400">
+              <span className="truncate">GCJ-02：{formatCoord(gcj.lon, gcj.lat, 6)}</span>
+              <button
+                type="button"
+                onClick={() => void copyCoords(formatCoord(gcj.lon, gcj.lat, 6))}
+                className="hover:text-slate-700 p-0.5"
+                title="复制 GCJ-02 坐标"
+              >
+                <Copy className="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1">
@@ -122,20 +169,30 @@ export function ManualPinModal() {
           </div>
         </div>
 
-        <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+        <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setPendingPin(null)}
-            className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-200"
+            onClick={handleGoHere}
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-50 text-sky-700 hover:bg-sky-100 inline-flex items-center gap-1"
           >
-            取消
+            <Navigation className="w-3.5 h-3.5" />
+            到这去
           </button>
-          <button
-            type="submit"
-            className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white"
-          >
-            保存点位
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingPin(null)}
+              className="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-200"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white"
+            >
+              永久保存
+            </button>
+          </div>
         </div>
       </form>
     </div>
