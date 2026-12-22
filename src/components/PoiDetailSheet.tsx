@@ -115,8 +115,8 @@ export function PoiDetailSheet() {
   };
 
   return (
-    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-[376px] md:right-auto md:w-[360px] bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
-      <div className="px-4 py-3 border-b border-slate-100 flex items-start justify-between gap-2">
+    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-[376px] md:right-auto md:w-[360px] max-h-[calc(100dvh-92px)] flex flex-col bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
+      <div className="px-4 py-3 border-b border-slate-100 flex items-start justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span
@@ -142,7 +142,7 @@ export function PoiDetailSheet() {
         </button>
       </div>
 
-      <div className="p-4 space-y-3 max-h-[55vh] overflow-y-auto thin-scroll">
+      <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto thin-scroll">
         {/* 坐标与距离 */}
         <div className="flex items-center justify-between text-[11px] bg-slate-50 rounded-xl px-3 py-2 text-slate-600">
           <span>WGS-84：{formatCoord(poi.lonWgs84, poi.latWgs84, 5)}</span>

@@ -24,8 +24,12 @@ export function LayerPanel() {
   const [parsing, setParsing] = useState(false);
   const [parsedLayers, setParsedLayers] = useState<ParsedWmtsLayer[]>([]);
 
-  const baseLayers = layers.filter((l) => l.role === 'base');
-  const overlayLayers = layers.filter((l) => l.role === 'overlay');
+  const baseLayers = layers
+    .filter((l) => l.role === 'base')
+    .sort((a, b) => Number(b.visible) - Number(a.visible) || Number(b.builtin) - Number(a.builtin));
+  const overlayLayers = layers
+    .filter((l) => l.role === 'overlay')
+    .sort((a, b) => Number(b.builtin) - Number(a.builtin));
 
   const handleParseCap = async () => {
     if (!capUrl.trim()) return;
