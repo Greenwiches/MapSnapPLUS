@@ -165,7 +165,7 @@ export function App() {
 
       {/* 按需滑出悬浮面板（桌面左侧悬浮卡片 / 手机底部半屏抽屉，默认收起） */}
       {panelOpen && !navigationSession && (
-        <aside className="fixed z-35 bottom-0 left-0 right-0 h-[56vh] md:bottom-auto md:top-[68px] md:left-3 md:right-auto md:w-[372px] md:h-[calc(100dvh-152px)] bg-white/98 backdrop-blur-md rounded-t-3xl md:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden safe-bottom">
+        <aside className="fixed z-35 bottom-0 left-0 right-0 h-[56vh] md:bottom-auto md:top-[68px] md:left-3 md:right-auto md:w-[372px] md:h-[calc(100dvh-180px)] bg-white rounded-t-3xl md:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden safe-bottom">
           <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/70">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-slate-900">{tabTitle}</span>
@@ -188,7 +188,7 @@ export function App() {
 
       {/* 底部居中悬浮轻导航栏 Dock */}
       {!hideBottomDock && (
-        <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-xl rounded-2xl px-1.5 py-1 flex items-center gap-1 safe-bottom">
+        <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 bg-white border border-slate-200/90 shadow-xl rounded-2xl px-1.5 py-1 flex items-center gap-0.5 whitespace-nowrap safe-bottom">
           {TABS.map(({ id, label, Icon }) => {
             const active = panelOpen && activeTab === id;
             return (
@@ -196,7 +196,7 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => (active ? closePanel() : openTab(id))}
-                className={`px-3 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium transition ${
+                className={`shrink-0 min-w-[54px] px-2.5 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium whitespace-nowrap transition ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

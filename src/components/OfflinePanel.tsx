@@ -217,7 +217,7 @@ export function OfflinePanel() {
           value={regionName}
           onChange={(e) => setRegionName(e.target.value)}
           placeholder="离线包名称（可选）"
-          className="w-full text-xs border border-slate-200 bg-white rounded-xl px-3 py-1.5 outline-none"
+          className="w-full text-xs border border-slate-200 bg-white text-slate-900 placeholder:text-slate-500 rounded-xl px-3 py-1.5 outline-none"
         />
 
         <div className="space-y-1">

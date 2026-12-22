@@ -144,7 +144,7 @@ export default function SettingsPanel() {
             value={amapKey}
             onChange={(e) => setAmapKey(e.target.value)}
             placeholder="粘贴高德开放平台「Web服务」Key"
-            className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-slate-500"
+            className="w-full text-xs text-slate-900 placeholder:text-slate-500 border border-slate-200 bg-white rounded-xl px-3 py-2 outline-none focus:border-slate-500"
           />
         </div>
 
@@ -157,7 +157,7 @@ export default function SettingsPanel() {
             value={tdtToken}
             onChange={(e) => setTdtToken(e.target.value)}
             placeholder="粘贴国家地理信息公共服务平台 Token"
-            className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-slate-500"
+            className="w-full text-xs text-slate-900 placeholder:text-slate-500 border border-slate-200 bg-white rounded-xl px-3 py-2 outline-none focus:border-slate-500"
           />
         </div>
 

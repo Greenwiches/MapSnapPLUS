@@ -340,7 +340,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedPoiId: (id) =>
     set((s) => ({
       selectedPoiId: id,
-      // 手机端打开 POI 详情卡时自动收起工作台抽屉，避免重叠
+      // 打开 POI 详情卡时自动收起工作台面板/抽屉，杜绝重叠
+      panelOpen: id ? false : s.panelOpen,
       drawerExpanded: id ? 'collapsed' : s.drawerExpanded,
     })),
   setPreviewCandidate: (c) => set({ previewCandidate: c }),
@@ -1029,6 +1030,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadDemoTripData: async () => {
     const { activeTripId, pois } = get();
+    const hasDemo = pois.some((p) => p.source === 'demo');
+    if (hasDemo) {
+      get().fitToActivePois();
+      get().showToast('演示点位已存在，已为你定位至行程视野', 'info');
+      return;
+    }
     const tripPois = getActiveTripPoisSorted(pois, activeTripId);
     const demoPois = buildDemoPois(activeTripId, tripPois.length);
     await db.pois.bulkPut(demoPois);

@@ -21,7 +21,7 @@ export function RoutePreviewCard() {
   if (!preview) return null;
 
   return (
-    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[440px] bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
+    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[440px] bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
       <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[10px] text-slate-400">到这去</p>

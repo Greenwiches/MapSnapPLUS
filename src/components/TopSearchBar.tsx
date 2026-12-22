@@ -241,7 +241,7 @@ export function TopSearchBar() {
       </div>
 
       {openDropdown && (
-        <div className="mt-2 bg-white/98 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200 max-h-[62vh] overflow-y-auto thin-scroll">
+        <div className="mt-2 bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[62vh] overflow-y-auto thin-scroll">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-100">
             <span className="text-[11px] font-medium text-slate-400">
               {query.trim() ? '搜索结果' : '快捷周边与历史'}

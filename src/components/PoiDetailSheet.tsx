@@ -130,8 +130,8 @@ export function PoiDetailSheet() {
   };
 
   return (
-    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[420px] max-h-[calc(100dvh-100px)] flex flex-col bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
-      <div className="px-4 py-3 border-b border-slate-100 flex items-start justify-between gap-2 shrink-0">
+    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[420px] max-h-[calc(100dvh-100px)] flex flex-col bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
+      <div className="px-4 py-3 border-b border-slate-100 bg-white flex items-start justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span
@@ -157,13 +157,14 @@ export function PoiDetailSheet() {
         <button
           type="button"
           onClick={() => setSelectedPoiId(null)}
+          aria-label="关闭详情"
           className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto thin-scroll">
+      <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto thin-scroll bg-white text-slate-900">
         {/* 主操作：到这去 / 打卡 / 删除（可撤销） */}
         <div className="flex items-center gap-2">
           <button
@@ -261,7 +262,7 @@ export function PoiDetailSheet() {
             <select
               value={poi.tripId}
               onChange={(e) => void updatePoi(poi.id, { tripId: e.target.value })}
-              className="w-full text-[11px] border border-slate-200 rounded-lg px-1.5 py-1 bg-white outline-none"
+              className="w-full text-[11px] text-slate-900 border border-slate-200 rounded-lg px-1.5 py-1 bg-white outline-none"
             >
               {trips.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -279,7 +280,7 @@ export function PoiDetailSheet() {
               step={15}
               value={poi.stayMinutes ?? 60}
               onChange={(e) => void updatePoi(poi.id, { stayMinutes: Number(e.target.value) || 0 })}
-              className="w-full text-[11px] border border-slate-200 rounded-lg px-2 py-1 outline-none"
+              className="w-full text-[11px] text-slate-900 bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none"
             />
           </label>
           <label className="space-y-0.5">
@@ -288,7 +289,7 @@ export function PoiDetailSheet() {
               type="time"
               value={poi.closeTime ?? ''}
               onChange={(e) => void updatePoi(poi.id, { closeTime: e.target.value || undefined })}
-              className="w-full text-[11px] border border-slate-200 rounded-lg px-1.5 py-1 outline-none"
+              className="w-full text-[11px] text-slate-900 bg-white border border-slate-200 rounded-lg px-1.5 py-1 outline-none"
             />
           </label>
         </div>
@@ -302,7 +303,7 @@ export function PoiDetailSheet() {
             onChange={(e) => setNoteDraft(e.target.value)}
             onBlur={() => void handleSaveNote()}
             placeholder="记录开放时间、机位、停车位置或现场观察..."
-            className="w-full text-xs border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-500 resize-none"
+            className="w-full text-xs text-slate-900 bg-white border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-500 resize-none"
           />
         </div>
 
