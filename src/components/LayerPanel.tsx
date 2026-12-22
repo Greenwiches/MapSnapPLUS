@@ -14,6 +14,7 @@ export function LayerPanel() {
   const deleteCustomLayer = useAppStore((s) => s.deleteCustomLayer);
   const activateTiandituDefault = useAppStore((s) => s.activateTiandituDefault);
   const openTab = useAppStore((s) => s.openTab);
+  const openConfirm = useAppStore((s) => s.openConfirm);
   const showToast = useAppStore((s) => s.showToast);
 
   const [showAdd, setShowAdd] = useState(false);
@@ -125,7 +126,17 @@ export function LayerPanel() {
               {!l.builtin && (
                 <button
                   type="button"
-                  onClick={() => void deleteCustomLayer(l.id)}
+                  onClick={() =>
+                    openConfirm({
+                      title: `删除自定义底图「${l.name}」？`,
+                      description: l.visible
+                        ? '该底图正在显示中，删除后将自动回退至内置默认底图。'
+                        : '删除后如需使用需重新添加 URL。',
+                      confirmLabel: '确认删除',
+                      danger: true,
+                      onConfirm: () => deleteCustomLayer(l.id),
+                    })
+                  }
                   className="text-slate-400 hover:text-rose-600 p-1"
                   title="删除自定义图层"
                 >
@@ -162,7 +173,15 @@ export function LayerPanel() {
                 {!l.builtin && (
                   <button
                     type="button"
-                    onClick={() => void deleteCustomLayer(l.id)}
+                    onClick={() =>
+                      openConfirm({
+                        title: `删除自定义注记「${l.name}」？`,
+                        description: '删除后如需使用需重新添加 URL。',
+                        confirmLabel: '确认删除',
+                        danger: true,
+                        onConfirm: () => deleteCustomLayer(l.id),
+                      })
+                    }
                     className="text-slate-400 hover:text-rose-600 p-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -239,10 +258,19 @@ export function LayerPanel() {
                         setName(pl.title);
                         setProtocol('wmts');
                         setUrl(pl.kvpTemplateUrl);
+                        if (!pl.compatible3857) {
+                          showToast(
+                            `警告：矩阵集 ${pl.tileMatrixSet} 非 EPSG:3857，叠加时可能错位或加载失败`,
+                            'error'
+                          );
+                        }
                       }}
                       className="w-full text-left text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-1 hover:border-sky-500"
                     >
                       <b>{pl.title}</b> ({pl.tileMatrixSet})
+                      {!pl.compatible3857 && (
+                        <span className="ml-1 text-amber-600 font-semibold">[非3857]</span>
+                      )}
                     </button>
                   ))}
                 </div>

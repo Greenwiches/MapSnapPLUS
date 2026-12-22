@@ -106,23 +106,59 @@ function parseGeoJsonImport(text: string, assumeGcj02: boolean): ImportParseResu
   let skippedCount = 0;
 
   for (const feat of features) {
-    if (feat.geometry?.type !== 'Point' || !Array.isArray(feat.geometry.coordinates)) {
+    const geomType = feat.geometry?.type;
+    const rawCoords = feat.geometry?.coordinates;
+    if (!rawCoords || !Array.isArray(rawCoords)) {
       skippedCount++;
       continue;
     }
-    const [rawLon, rawLat] = feat.geometry.coordinates as [number, number];
-    const norm = normalizeLonLat(Number(rawLon), Number(rawLat), assumeGcj02);
+
+    let coordList: [number, number][] = [];
+    if (geomType === 'Point') {
+      coordList = [rawCoords as [number, number]];
+    } else if (geomType === 'MultiPoint') {
+      coordList = (rawCoords as unknown[]).filter(
+        (pt): pt is [number, number] => Array.isArray(pt) && pt.length >= 2
+      );
+    } else {
+      skippedCount++;
+      continue;
+    }
+
+    if (coordList.length === 0) {
+      skippedCount++;
+      continue;
+    }
+
     const props = feat.properties ?? {};
-    const name = String(props.name ?? props.NAME ?? props.title ?? props['名称'] ?? '').trim();
-    pois.push({
-      name: name || `导入点 ${pois.length + 1}`,
-      category: String(props.category ?? props.CATEGORY ?? props['分类'] ?? '导入点位'),
-      address: String(props.address ?? props.ADDRESS ?? props['地址'] ?? ''),
-      lonWgs84: norm.lon,
-      latWgs84: norm.lat,
-      visited: Boolean(props.visited === true || props.VISITED === true || props.visited === 'true' || props['状态'] === '已打卡'),
-      note: String(props.note ?? props.NOTE ?? props['备注'] ?? ''),
-      sourceCrsNote: assumeGcj02 ? 'GCJ-02 已转 WGS-84' : undefined,
+    const baseName = String(props.name ?? props.NAME ?? props.title ?? props['名称'] ?? '').trim();
+    const category = String(props.category ?? props.CATEGORY ?? props['分类'] ?? '导入点位');
+    const address = String(props.address ?? props.ADDRESS ?? props['地址'] ?? '');
+    const visited = Boolean(
+      props.visited === true ||
+        props.VISITED === true ||
+        props.visited === 'true' ||
+        props['状态'] === '已打卡'
+    );
+    const note = String(props.note ?? props.NOTE ?? props['备注'] ?? '');
+
+    coordList.forEach(([rawLon, rawLat], subIdx) => {
+      const norm = normalizeLonLat(Number(rawLon), Number(rawLat), assumeGcj02);
+      const name = baseName
+        ? coordList.length > 1
+          ? `${baseName} #${subIdx + 1}`
+          : baseName
+        : `导入点 ${pois.length + 1}`;
+      pois.push({
+        name,
+        category,
+        address,
+        lonWgs84: norm.lon,
+        latWgs84: norm.lat,
+        visited,
+        note,
+        sourceCrsNote: assumeGcj02 ? 'GCJ-02 已转 WGS-84' : undefined,
+      });
     });
   }
 

@@ -214,7 +214,10 @@ export interface ParsedWmtsLayer {
   format: string;
   tileMatrixSet: string;
   kvpTemplateUrl: string;
+  compatible3857: boolean;
 }
+
+const MERCATOR_MATRIX_RE = /3857|900913|googlemapscompatible|^w$|mercator/i;
 
 /**
  * 拉取并解析 OGC WMTS GetCapabilities XML，返回可直接添加为图层的模板列表
@@ -255,7 +258,12 @@ export async function parseWmtsCapabilities(
       const defaultStyle =
         l.Style?.find((s) => s.isDefault)?.Identifier ?? l.Style?.[0]?.Identifier ?? 'default';
       const format = l.Format?.[0] ?? 'image/png';
-      const matrixSet = l.TileMatrixSetLink?.[0]?.TileMatrixSet ?? 'EPSG:3857';
+      const matrixLinks = (l.TileMatrixSetLink ?? [])
+        .map((m) => m.TileMatrixSet)
+        .filter((m): m is string => Boolean(m));
+      const mercatorSet = matrixLinks.find((m) => MERCATOR_MATRIX_RE.test(m));
+      const matrixSet = mercatorSet ?? matrixLinks[0] ?? 'EPSG:3857';
+      const compatible3857 = Boolean(mercatorSet) || matrixLinks.length === 0;
 
       const tileResUrl = l.ResourceURL?.find((r) => r.resourceType === 'tile')?.template;
       let kvpTemplateUrl = '';
@@ -281,6 +289,7 @@ export async function parseWmtsCapabilities(
         format,
         tileMatrixSet: matrixSet,
         kvpTemplateUrl,
+        compatible3857,
       };
     });
 }

@@ -6,6 +6,19 @@ import { saveExportFile } from '../storage/blobAdapter';
 import { getActiveTripPoisSorted, useAppStore } from '../store/useAppStore';
 import { activeMapControllerRef } from './MapCanvas';
 
+function truncateCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let clipped = text;
+  while (clipped.length > 0 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+    clipped = clipped.slice(0, -1);
+  }
+  return `${clipped}…`;
+}
+
 export default function ShareCardModal() {
   const open = useAppStore((s) => s.shareModalOpen);
   const setShareModalOpen = useAppStore((s) => s.setShareModalOpen);
@@ -24,6 +37,9 @@ export default function ShareCardModal() {
   const tripPois = getActiveTripPoisSorted(pois, activeTripId);
   const route = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
   const timeline = computeTripTimeline(tripPois, route, activeTrip?.startTime ?? '09:00');
+  const tripSignature = tripPois
+    .map((p) => `${p.id}:${p.name}:${p.visited ? 1 : 0}:${p.stayMinutes ?? 60}`)
+    .join('|');
 
   useEffect(() => {
     if (!open || !activeTrip) return;
@@ -160,7 +176,7 @@ export default function ShareCardModal() {
 
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 16px sans-serif';
-        ctx.fillText(p.name, 80, y);
+        ctx.fillText(truncateCanvasText(ctx, p.name, 350), 80, y);
 
         ctx.fillStyle = '#64748b';
         ctx.font = '12px sans-serif';
@@ -191,7 +207,7 @@ export default function ShareCardModal() {
     } else {
       drawPoster();
     }
-  }, [open, activeTrip, tripPois.length]);
+  }, [open, activeTrip?.id, activeTrip?.name, activeTrip?.startTime, tripSignature, route?.updatedAt]);
 
   if (!open) return null;
 

@@ -139,4 +139,39 @@ describe('audit fixes regression tests', () => {
     expect(proj.remainingM).toBeCloseTo(1200, 1);
     expect(proj.progressRatio).toBe(0);
   });
+
+  it('falls back to built-in base layer when deleting the active custom base layer', async () => {
+    await db.layers.clear();
+    const layers = [
+      {
+        id: 'esri-imagery',
+        name: 'Esri 卫星影像',
+        role: 'base' as const,
+        protocol: 'xyz' as const,
+        url: 'https://example.com/esri/{z}/{y}/{x}',
+        datum: 'WGS84' as const,
+        visible: false,
+        opacity: 1,
+        builtin: true,
+      },
+      {
+        id: 'custom-1',
+        name: '自定义底图',
+        role: 'base' as const,
+        protocol: 'xyz' as const,
+        url: 'https://example.com/custom/{z}/{x}/{y}.png',
+        datum: 'WGS84' as const,
+        visible: true,
+        opacity: 1,
+        builtin: false,
+      },
+    ];
+    await db.layers.bulkPut(layers);
+    useAppStore.setState({ layers });
+
+    await useAppStore.getState().deleteCustomLayer('custom-1');
+    const after = useAppStore.getState().layers;
+    expect(after.some((l) => l.id === 'custom-1')).toBe(false);
+    expect(after.find((l) => l.id === 'esri-imagery')?.visible).toBe(true);
+  });
 });

@@ -34,8 +34,8 @@ export default function SettingsPanel() {
   } | null>(null);
 
   useEffect(() => {
-    void getStorageSummary().then(setStorageInfo);
-  }, []);
+    void getStorageSummary(settings).then(setStorageInfo);
+  }, [settings.storageLocationMode, settings.customStoragePath]);
 
   const handleSaveKeys = async () => {
     const cleanTdt = tdtToken.trim();
@@ -94,8 +94,8 @@ export default function SettingsPanel() {
       confirmLabel: '确认清空',
       danger: true,
       onConfirm: async () => {
-        await clearAllTileCache();
-        setStorageInfo(await getStorageSummary());
+        await clearAllTileCache(settings);
+        setStorageInfo(await getStorageSummary(settings));
         showToast('已清空本地瓦片缓存', 'info');
       },
     });

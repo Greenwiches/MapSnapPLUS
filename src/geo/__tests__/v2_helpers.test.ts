@@ -130,4 +130,36 @@ describe('Phase 1-4 pure GIS helpers', () => {
     expect(stops[0].departTime).toBe('11:00');
     expect(stops[1].closeWarning).toBe(true);
   });
+
+  it('prorates merged driving route duration proportionally instead of walking speed', () => {
+    const p1 = mkPoi('a', 113.20, 23.10, 0, { stayMinutes: 0 });
+    const p2 = mkPoi('b', 113.30, 23.10, 1, { stayMinutes: 0 });
+    const p3 = mkPoi('c', 113.40, 23.10, 2, { stayMinutes: 0 });
+    const mergedDrivingRoute: CachedRoute = {
+      id: 'route_t1_driving',
+      tripId: 't1',
+      mode: 'driving',
+      waypointPoiIds: ['a', 'b', 'c'],
+      totalDistanceM: 25000,
+      totalDurationS: 1800, // 30 minutes total
+      segments: [
+        {
+          fromPoiId: 'a',
+          toPoiId: 'c',
+          distanceM: 25000,
+          durationS: 1800,
+          polylineWgs84: [
+            [113.20, 23.10],
+            [113.40, 23.10],
+          ],
+          steps: [],
+        },
+      ],
+      updatedAt: 0,
+    };
+    const stops = computeTripTimeline([p1, p2, p3], mergedDrivingRoute, '09:00');
+    expect(stops[1].travelMinutesFromPrev).toBe(15);
+    expect(stops[2].travelMinutesFromPrev).toBe(15);
+    expect(stops[2].arriveTime).toBe('09:30');
+  });
 });

@@ -35,6 +35,7 @@ export function TopSearchBar() {
   const [error, setError] = useState<string | null>(null);
   const [openDropdown, setOpenDropdown] = useState(false);
   const tipTimerRef = useRef<number | null>(null);
+  const tipReqSeqRef = useRef(0);
 
   const settings = useAppStore((s) => s.settings);
   const isOnline = useAppStore((s) => s.isOnline);
@@ -62,16 +63,21 @@ export function TopSearchBar() {
       .slice(0, 6);
   }, [query, pois]);
 
-  // 300ms 防抖输入联想（仅在自动联网且有 Key 时触发）
+  // 300ms 防抖输入联想（仅在自动联网且有 Key 时触发，含竞态序号保护）
   useEffect(() => {
     if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
+    const seq = ++tipReqSeqRef.current;
     const q = query.trim();
     if (!q || settings.networkMode === 'offline' || !isOnline || !settings.amapWebKey.trim()) {
       setTips([]);
       return;
     }
     tipTimerRef.current = window.setTimeout(() => {
-      void fetchAmapInputTips(q, settings.amapWebKey, mapCenterWgs84).then(setTips);
+      void fetchAmapInputTips(q, settings.amapWebKey, mapCenterWgs84).then((list) => {
+        if (tipReqSeqRef.current === seq) {
+          setTips(list);
+        }
+      });
     }, 300);
     return () => {
       if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
@@ -81,6 +87,7 @@ export function TopSearchBar() {
   const runSearch = async (keyword: string) => {
     const q = keyword.trim();
     if (!q) return;
+    tipReqSeqRef.current++;
     setQuery(q);
     setOpenDropdown(true);
     void addSearchHistory(q);
@@ -191,6 +198,7 @@ export function TopSearchBar() {
             <button
               type="button"
               onClick={() => {
+                tipReqSeqRef.current++;
                 setQuery('');
                 setResults([]);
                 setTips([]);
@@ -331,28 +339,59 @@ export function TopSearchBar() {
             </div>
           )}
 
-          {/* 2) 高德输入联想建议 */}
+          {/* 2) 高德输入联想建议（带精确坐标时零请求直接预览或收藏） */}
           {tips.length > 0 && results.length === 0 && (
             <div className="border-b border-slate-100">
               <div className="px-3 py-1 bg-slate-50 text-[10px] font-medium text-slate-400">
                 联想建议
               </div>
-              {tips.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => void runSearch(t.name)}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 text-left"
-                >
-                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-slate-800 truncate">{t.name}</div>
-                    <div className="text-[10px] text-slate-400 truncate">
-                      {t.district} {t.address}
-                    </div>
+              {tips.map((t) => {
+                const candidate: SearchPoiCandidate | null =
+                  t.location && t.rawGcj02
+                    ? {
+                        id: t.id,
+                        name: t.name,
+                        category: '地点',
+                        address: `${t.district} ${t.address}`.trim(),
+                        cityName: t.district,
+                        lonWgs84: t.location.lon,
+                        latWgs84: t.location.lat,
+                        rawGcj02: t.rawGcj02,
+                      }
+                    : null;
+                return (
+                  <div
+                    key={t.id}
+                    className="px-3 py-2 flex items-center gap-2 hover:bg-slate-50 border-b border-slate-100 last:border-b-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        candidate ? handlePreview(candidate) : void runSearch(t.name)
+                      }
+                      className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                    >
+                      <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium text-slate-800 truncate">{t.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {t.district} {t.address}
+                        </div>
+                      </div>
+                    </button>
+                    {candidate && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSave(candidate)}
+                        className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-medium"
+                      >
+                        <BookmarkPlus className="w-3 h-3" />
+                        收藏
+                      </button>
+                    )}
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
 

@@ -411,13 +411,54 @@ export async function saveExportFile(
   return { savedPath: `浏览器默认下载目录/${filename}` };
 }
 
-/** 获取离线存储统计 */
-export async function getStorageSummary(): Promise<{
+async function statDirRecursive(
+  directory: Directory,
+  dirPath: string
+): Promise<{ count: number; bytes: number }> {
+  let count = 0;
+  let bytes = 0;
+  try {
+    const res = await Filesystem.readdir({ path: dirPath, directory });
+    for (const file of res.files) {
+      const childPath = `${dirPath}/${file.name}`;
+      if (file.type === 'directory') {
+        const sub = await statDirRecursive(directory, childPath);
+        count += sub.count;
+        bytes += sub.bytes;
+      } else {
+        count++;
+        bytes += typeof file.size === 'number' ? file.size : 0;
+      }
+    }
+  } catch {
+    // 目录不存在时安全返回 0
+  }
+  return { count, bytes };
+}
+
+/** 获取离线存储统计（Android 原生递归统计 Filesystem 目录，Web 统计 IndexedDB） */
+export async function getStorageSummary(
+  settings?: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<{
   tileCount: number;
   tileBytes: number;
   photoCount: number;
   photoBytes: number;
 }> {
+  if (Capacitor.isNativePlatform() && settings) {
+    const cfg = getNativeDirConfig(settings);
+    const [tiles, photos] = await Promise.all([
+      statDirRecursive(cfg.directory, `${cfg.basePath}/tiles`),
+      statDirRecursive(cfg.directory, `${cfg.basePath}/photos`),
+    ]);
+    return {
+      tileCount: tiles.count,
+      tileBytes: tiles.bytes,
+      photoCount: photos.count,
+      photoBytes: photos.bytes,
+    };
+  }
+
   let tileBytes = 0;
   let tileCount = 0;
   await db.tileBlobs.each((rec) => {
@@ -433,7 +474,21 @@ export async function getStorageSummary(): Promise<{
   return { tileCount, tileBytes, photoCount, photoBytes };
 }
 
-/** 清空 IndexedDB 瓦片缓存 */
-export async function clearAllTileCache(): Promise<void> {
+/** 清空本地瓦片缓存（Android 原生同步清理 Filesystem tiles 目录） */
+export async function clearAllTileCache(
+  settings?: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  if (Capacitor.isNativePlatform() && settings) {
+    const cfg = getNativeDirConfig(settings);
+    try {
+      await Filesystem.rmdir({
+        path: `${cfg.basePath}/tiles`,
+        directory: cfg.directory,
+        recursive: true,
+      });
+    } catch {
+      // 目录不存在时忽略
+    }
+  }
   await db.tileBlobs.clear();
 }

@@ -1,4 +1,5 @@
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../geo/crs';
+import { haversineDistanceM } from '../geo/distance';
 import type {
   CachedRoute,
   CoordinateWgs84,
@@ -435,9 +436,22 @@ async function planTransitOptions(
   city = '全国'
 ): Promise<RouteOptionSummary[]> {
   let cityParam = city;
+  let cityDestParam = city;
+  const straightDistM = haversineDistanceM(origin, dest);
   if (!cityParam || cityParam === '全国') {
-    const geo = await reverseGeocodeAmap(origin.lon, origin.lat, key);
-    cityParam = geo?.city || '广州';
+    if (straightDistM >= 15000) {
+      // 跨城规划同时逆地理获取起点 city 与终点 cityd
+      const [oGeo, dGeo] = await Promise.all([
+        reverseGeocodeAmap(origin.lon, origin.lat, key),
+        reverseGeocodeAmap(dest.lon, dest.lat, key),
+      ]);
+      cityParam = oGeo?.city || '广州';
+      cityDestParam = dGeo?.city || cityParam;
+    } else {
+      const geo = await reverseGeocodeAmap(origin.lon, origin.lat, key);
+      cityParam = geo?.city || '广州';
+      cityDestParam = cityParam;
+    }
   }
   const o = wgs84ToGcj02(origin.lon, origin.lat);
   const d = wgs84ToGcj02(dest.lon, dest.lat);
@@ -446,6 +460,7 @@ async function planTransitOptions(
     origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
     destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
     city: cityParam,
+    cityd: cityDestParam,
     strategy: '0',
   });
 

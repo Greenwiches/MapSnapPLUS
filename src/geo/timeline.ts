@@ -47,6 +47,15 @@ export function computeTripTimeline(
     route!.waypointPoiIds.length === orderedPois.length &&
     route!.waypointPoiIds.every((id, i) => id === orderedPois[i].id);
 
+  const legDistances = orderedPois.map((poi, idx) => {
+    if (idx === 0) return 0;
+    return haversineDistanceM(
+      { lon: orderedPois[idx - 1].lonWgs84, lat: orderedPois[idx - 1].latWgs84 },
+      { lon: poi.lonWgs84, lat: poi.latWgs84 }
+    );
+  });
+  const totalStraightM = legDistances.reduce((s, d) => s + d, 0);
+
   const stops: TimelineStop[] = [];
   let cursorMin = startMin;
 
@@ -59,15 +68,17 @@ export function computeTripTimeline(
         );
         if (seg) {
           travelMin = Math.max(1, Math.round(seg.durationS / 60));
+        } else if (route.totalDurationS > 0 && totalStraightM > 0) {
+          // 驾车多途经点或公交合并为单段时，按真实路网总耗时与相邻直线距离占比分摊
+          travelMin = Math.max(
+            1,
+            Math.round((route.totalDurationS / 60) * (legDistances[idx] / totalStraightM))
+          );
         }
       }
       if (travelMin === 0) {
-        const d = haversineDistanceM(
-          { lon: orderedPois[idx - 1].lonWgs84, lat: orderedPois[idx - 1].latWgs84 },
-          { lon: poi.lonWgs84, lat: poi.latWgs84 }
-        );
         // 直线距离 * 1.3，按平均 4.5km/h (75m/min) 估算
-        travelMin = Math.max(3, Math.round((d * 1.3) / 75));
+        travelMin = Math.max(3, Math.round((legDistances[idx] * 1.3) / 75));
       }
       cursorMin += travelMin;
     }

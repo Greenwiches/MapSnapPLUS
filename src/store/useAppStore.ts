@@ -1020,10 +1020,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteCustomLayer: async (layerId) => {
-    const target = get().layers.find((l) => l.id === layerId);
+    const { layers, settings } = get();
+    const target = layers.find((l) => l.id === layerId);
     if (!target || target.builtin) return;
     await db.layers.delete(layerId);
-    set((s) => ({ layers: s.layers.filter((l) => l.id !== layerId) }));
+
+    let remaining = layers.filter((l) => l.id !== layerId);
+    // 删除正在显示的自定义底图时自动回退至内置底图，防止地图空白
+    if (target.role === 'base' && target.visible) {
+      const preferredId = settings.tiandituToken.trim() ? 'tianditu-img-w' : 'esri-imagery';
+      const fallback =
+        remaining.find((l) => l.id === preferredId) ?? remaining.find((l) => l.role === 'base');
+      if (fallback) {
+        remaining = remaining.map((l) =>
+          l.role === 'base' ? { ...l, visible: l.id === fallback.id } : l
+        );
+        await db.layers.bulkPut(remaining.filter((l) => l.role === 'base'));
+      }
+    }
+
+    set({ layers: remaining });
     get().showToast(`已删除自定义图层「${target.name}」`, 'info');
   },
 

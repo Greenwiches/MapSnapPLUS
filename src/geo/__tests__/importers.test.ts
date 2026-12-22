@@ -57,4 +57,27 @@ describe('GIS reverse importers', () => {
     expect(res.pois[0].name).toBe('广州塔');
     expect(res.pois[0].visited).toBe(true);
   });
+
+  it('parses MultiPoint GeoJSON features exported by ArcGIS', () => {
+    const mp = JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'MultiPoint',
+            coordinates: [
+              [113.3079, 23.1072],
+              [113.3245, 23.1065],
+            ],
+          },
+          properties: { name: '珠江监测点', category: '采样' },
+        },
+      ],
+    });
+    const res = parseImportedGeoFile('multi.geojson', mp);
+    expect(res.pois).toHaveLength(2);
+    expect(res.pois[0].name).toBe('珠江监测点 #1');
+    expect(res.pois[1].name).toBe('珠江监测点 #2');
+  });
 });
