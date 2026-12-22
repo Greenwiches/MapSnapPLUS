@@ -73,6 +73,13 @@ export async function exportFullBackupZip(
   };
 }
 
+function inferPhotoMime(filename: string): string {
+  const ext = filename.toLowerCase().split('.').pop() ?? '';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
 /**
  * 从 .mapsnap.zip 恢复全量数据
  * - merge：合并保留现有数据（同 ID 覆盖）
@@ -93,11 +100,12 @@ export async function restoreFullBackupZip(
     throw new Error('备份包数据结构不完整');
   }
 
-  await db.transaction('rw', db.trips, db.pois, db.cachedRoutes, db.layers, async () => {
+  await db.transaction('rw', db.trips, db.pois, db.cachedRoutes, db.layers, db.photoBlobs, async () => {
     if (mode === 'replace') {
       await db.trips.clear();
       await db.pois.clear();
       await db.cachedRoutes.clear();
+      await db.photoBlobs.clear();
     }
     if (manifest.trips.length) await db.trips.bulkPut(manifest.trips);
     if (manifest.pois.length) await db.pois.bulkPut(manifest.pois);
@@ -105,14 +113,14 @@ export async function restoreFullBackupZip(
     if (manifest.layers?.length) await db.layers.bulkPut(manifest.layers);
   });
 
-  // 恢复照片
+  // 恢复照片（按扩展名还原真实 MIME 类型）
   let restoredPhotos = 0;
   for (const ref of manifest.photoFiles ?? []) {
     const file = zip.file(`photos/${ref}`);
     if (!file) continue;
     const ownerPoi = manifest.pois.find((p) => p.photoRefs.includes(ref));
     const buf = await file.async('arraybuffer');
-    const blob = new Blob([buf], { type: 'image/jpeg' });
+    const blob = new Blob([buf], { type: inferPhotoMime(ref) });
     await putPhotoBlob(ownerPoi?.id ?? 'restored', ref, blob, currentSettings);
     restoredPhotos++;
   }

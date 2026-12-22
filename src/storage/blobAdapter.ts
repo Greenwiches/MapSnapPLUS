@@ -233,19 +233,32 @@ export async function hasTileBlob(
   ext: string,
   settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<boolean> {
+  return (await getTileBlobSize(layerId, z, x, y, ext, settings)) !== null;
+}
+
+/** 查询已缓存瓦片真实字节数（不存在返回 null，供断点续传准确累加体积） */
+export async function getTileBlobSize(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<number | null> {
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
     const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${ext || 'png'}`;
     try {
-      await Filesystem.stat({ path, directory: cfg.directory });
-      return true;
+      const info = await Filesystem.stat({ path, directory: cfg.directory });
+      return typeof info.size === 'number' ? info.size : 0;
     } catch {
-      return false;
+      return null;
     }
   }
   const key = tileKey(layerId, z, x, y);
   const found = await db.tileBlobs.get(key);
-  return Boolean(found);
+  if (!found) return null;
+  return found.sizeBytes || found.blob?.size || 0;
 }
 
 /** 删除单张瓦片 */

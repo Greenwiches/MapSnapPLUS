@@ -458,6 +458,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pois: [...s.pois, poi],
       selectedPoiId: poi.id,
       previewCandidate: null,
+      panelOpen: false,
       drawerExpanded: 'collapsed',
     }));
     get().flyTo(poi.lonWgs84, poi.latWgs84, Math.max(15, get().mapZoom));
@@ -489,6 +490,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pois: [...s.pois, poi],
       selectedPoiId: poi.id,
       pendingPin: null,
+      panelOpen: false,
       drawerExpanded: 'collapsed',
     }));
     get().showToast(`已添加标点「${poi.name}」`, 'success');
@@ -503,8 +505,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updatePoi: async (id, patch) => {
-    const existing = get().pois.find((p) => p.id === id);
+    const { pois } = get();
+    const existing = pois.find((p) => p.id === id);
     if (!existing) return;
+
+    // 跨行程转移时：置于目标行程末尾，并同步重排旧行程剩余点 orderIndex
+    if (patch.tripId && patch.tripId !== existing.tripId) {
+      const targetTripId = patch.tripId;
+      const oldTripId = existing.tripId;
+      const targetTripPois = getActiveTripPoisSorted(pois, targetTripId);
+      const movedPoi: SavedPoi = {
+        ...existing,
+        ...patch,
+        tripId: targetTripId,
+        orderIndex: targetTripPois.length,
+      };
+      const oldTripRemaining = getActiveTripPoisSorted(
+        pois.filter((p) => p.id !== id),
+        oldTripId
+      ).map((p, idx) => ({ ...p, orderIndex: idx }));
+
+      const toPersist = [movedPoi, ...oldTripRemaining];
+      await db.pois.bulkPut(toPersist);
+      const updatedMap = new Map(toPersist.map((p) => [p.id, p]));
+      set((s) => ({
+        pois: s.pois.map((p) => updatedMap.get(p.id) ?? p),
+      }));
+      return;
+    }
+
     const updated: SavedPoi = { ...existing, ...patch };
     await db.pois.put(updated);
     set((s) => ({
@@ -526,11 +555,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
 
-  /** 删除单个 POI 并提供 4 秒撤销机会（未撤销后再物理清理照片文件） */
+  /** 删除单个 POI 并提供 4 秒撤销机会（快照原行程顺序，撤销时完整恢复 orderIndex 且无重复） */
   deletePoiWithUndo: async (id) => {
     const { pois, settings } = get();
     const target = pois.find((p) => p.id === id);
     if (!target) return;
+
+    const snapshotTripOrder = getActiveTripPoisSorted(pois, target.tripId).map((p) => p.id);
 
     await db.pois.delete(id);
     const remaining = pois.filter((p) => p.id !== id);
@@ -564,11 +595,33 @@ export const useAppStore = create<AppState>((set, get) => ({
           pendingDeleteTimers.delete(id);
         }
         void (async () => {
-          await db.pois.put(target);
-          set((s) => ({
-            pois: [...s.pois, target],
+          const curPois = get().pois;
+          const byId = new Map<string, SavedPoi>(curPois.map((p) => [p.id, p]));
+          byId.set(target.id, target);
+
+          // 按删除前快照顺序重排同行程所有点（若期间有新增点，排在末尾）
+          const restoredOrdered: SavedPoi[] = [];
+          const placed = new Set<string>();
+          for (const snapId of snapshotTripOrder) {
+            const p = byId.get(snapId);
+            if (p && p.tripId === target.tripId) {
+              restoredOrdered.push({ ...p, orderIndex: restoredOrdered.length });
+              placed.add(snapId);
+            }
+          }
+          for (const p of getActiveTripPoisSorted(Array.from(byId.values()), target.tripId)) {
+            if (!placed.has(p.id)) {
+              restoredOrdered.push({ ...p, orderIndex: restoredOrdered.length });
+            }
+          }
+
+          await db.pois.bulkPut(restoredOrdered);
+          const restoredMap = new Map(restoredOrdered.map((p) => [p.id, p]));
+          const otherPois = curPois.filter((p) => p.tripId !== target.tripId);
+          set({
+            pois: [...otherPois, ...restoredOrdered.map((p) => restoredMap.get(p.id) ?? p)],
             selectedPoiId: target.id,
-          }));
+          });
           get().showToast(`已恢复「${target.name}」`, 'success');
         })();
       },
@@ -857,14 +910,44 @@ export const useAppStore = create<AppState>((set, get) => ({
   recalculateNavigationRoute: async () => {
     const nav = get().navigationSession;
     const gps = get().gpsPosition;
+    const { pois, settings } = get();
     if (!nav || !gps) return;
+
+    const gpsCoord = { lon: gps.lonWgs84, lat: gps.latWgs84 };
+
     try {
+      // 多点行程导航偏航重算：保留未打卡的中间途经点
+      if (!nav.route.isSinglePoint) {
+        const tripPois = getActiveTripPoisSorted(pois, nav.route.tripId);
+        const remaining = tripPois.filter((p) => !p.visited);
+        const fallbackDest = nav.destPoiId ? tripPois.find((p) => p.id === nav.destPoiId) : undefined;
+        const targets = remaining.length > 0 ? remaining : fallbackDest ? [fallbackDest] : [];
+
+        if (targets.length > 0) {
+          const recalculated = await planAmapRoute(
+            nav.route.tripId,
+            targets,
+            nav.route.mode,
+            settings.amapWebKey,
+            gpsCoord
+          );
+          set({
+            navigationSession: {
+              ...nav,
+              route: recalculated,
+            },
+          });
+          get().showToast(`已重算剩余 ${targets.length} 站路线`, 'success');
+          return;
+        }
+      }
+
       const options = await planAmapSingleRoute(
-        { lon: gps.lonWgs84, lat: gps.latWgs84 },
+        gpsCoord,
         nav.destCoord,
         nav.destPoiId ?? 'dest',
         nav.route.mode,
-        get().settings.amapWebKey
+        settings.amapWebKey
       );
       if (options[0]) {
         set({

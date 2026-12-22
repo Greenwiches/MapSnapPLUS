@@ -34,6 +34,11 @@ export function NavigationHud() {
 
   const [dismissedArrive, setDismissedArrive] = useState(false);
   const simIdxRef = useRef(0);
+  const followGpsRef = useRef(nav?.followGps ?? true);
+
+  useEffect(() => {
+    followGpsRef.current = nav?.followGps ?? true;
+  }, [nav?.followGps]);
 
   // 申请屏幕常亮（Wake Lock API）
   useEffect(() => {
@@ -117,7 +122,7 @@ export function NavigationHud() {
         accuracyM: 8,
         timestamp: Date.now(),
       });
-      if (nav.followGps) {
+      if (followGpsRef.current) {
         flyTo(p.lon, p.lat, 16);
       }
       const stepStride = Math.max(1, Math.floor(points.length / 24));
@@ -127,7 +132,7 @@ export function NavigationHud() {
       }
     }, 900);
     return () => window.clearInterval(timer);
-  }, [nav?.simulating, nav?.route, nav?.followGps, setGpsPosition, flyTo, updateNavigationSession]);
+  }, [nav?.simulating, nav?.route, setGpsPosition, flyTo, updateNavigationSession]);
 
   // 跟随视角
   useEffect(() => {
@@ -138,9 +143,11 @@ export function NavigationHud() {
 
   const projection = useMemo(() => {
     if (!nav) return null;
+    const { points } = flattenRouteGeometry(nav.route);
+    const startFallback = points[0] ?? nav.destCoord;
     const pos = gpsPosition
       ? { lon: gpsPosition.lonWgs84, lat: gpsPosition.latWgs84 }
-      : { lon: nav.destCoord.lon, lat: nav.destCoord.lat };
+      : startFallback;
     return projectPositionOnRoute(pos, nav.route);
   }, [nav, gpsPosition]);
 

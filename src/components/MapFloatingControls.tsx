@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { Compass, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
@@ -6,8 +6,10 @@ import { useAppStore } from '../store/useAppStore';
 
 export function MapFloatingControls() {
   const watchIdRef = useRef<string | number | null>(null);
+  const watchKindRef = useRef<'native' | 'web' | null>(null);
 
   const isTrackingGps = useAppStore((s) => s.isTrackingGps);
+  const gpsPosition = useAppStore((s) => s.gpsPosition);
   const mapZoom = useAppStore((s) => s.mapZoom);
   const mapRotationRad = useAppStore((s) => s.mapRotationRad);
   const fitToActivePois = useAppStore((s) => s.fitToActivePois);
@@ -18,7 +20,30 @@ export function MapFloatingControls() {
   const resetNorth = useAppStore((s) => s.resetNorth);
   const showToast = useAppStore((s) => s.showToast);
 
+  const stopWatch = () => {
+    if (watchIdRef.current === null) return;
+    if (watchKindRef.current === 'native' && typeof watchIdRef.current === 'string') {
+      void Geolocation.clearWatch({ id: watchIdRef.current });
+    } else if (watchKindRef.current === 'web' && typeof watchIdRef.current === 'number') {
+      navigator.geolocation?.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+    watchKindRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      stopWatch();
+    };
+  }, []);
+
   const handleLocate = async () => {
+    // 已在持续定位时：再次点击先平滑居中当前位置，不再重复注册监听器
+    if (isTrackingGps && gpsPosition && watchIdRef.current !== null) {
+      flyTo(gpsPosition.lonWgs84, gpsPosition.latWgs84, Math.max(15, mapZoom));
+      return;
+    }
+
     try {
       if (Capacitor.isNativePlatform()) {
         await Geolocation.requestPermissions();
@@ -33,23 +58,23 @@ export function MapFloatingControls() {
         setGpsPosition(gps);
         setIsTrackingGps(true);
         flyTo(gps.lonWgs84, gps.latWgs84, 15);
-        showToast('已定位至当前 GPS 位置', 'success');
+        showToast('已定位并开启持续跟随', 'success');
 
-        if (watchIdRef.current === null) {
-          watchIdRef.current = await Geolocation.watchPosition(
-            { enableHighAccuracy: true },
-            (update) => {
-              if (!update) return;
-              setGpsPosition({
-                lonWgs84: update.coords.longitude,
-                latWgs84: update.coords.latitude,
-                accuracyM: update.coords.accuracy,
-                headingDeg: update.coords.heading ?? undefined,
-                timestamp: update.timestamp,
-              });
-            }
-          );
-        }
+        stopWatch();
+        watchKindRef.current = 'native';
+        watchIdRef.current = await Geolocation.watchPosition(
+          { enableHighAccuracy: true },
+          (update) => {
+            if (!update) return;
+            setGpsPosition({
+              lonWgs84: update.coords.longitude,
+              latWgs84: update.coords.latitude,
+              accuracyM: update.coords.accuracy,
+              headingDeg: update.coords.heading ?? undefined,
+              timestamp: update.timestamp,
+            });
+          }
+        );
         return;
       }
 
@@ -70,7 +95,25 @@ export function MapFloatingControls() {
           setGpsPosition(gps);
           setIsTrackingGps(true);
           flyTo(gps.lonWgs84, gps.latWgs84, 15);
-          showToast('已获取当前位置（WGS-84）', 'success');
+          showToast('已获取当前位置并开启跟随', 'success');
+
+          stopWatch();
+          watchKindRef.current = 'web';
+          watchIdRef.current = navigator.geolocation.watchPosition(
+            (update) => {
+              setGpsPosition({
+                lonWgs84: update.coords.longitude,
+                latWgs84: update.coords.latitude,
+                accuracyM: update.coords.accuracy,
+                headingDeg: update.coords.heading ?? undefined,
+                timestamp: update.timestamp,
+              });
+            },
+            () => {
+              // 静默忽略后续单次定位波动
+            },
+            { enableHighAccuracy: true, maximumAge: 5000 }
+          );
         },
         () => {
           showToast('未能获取定位，请检查浏览器或系统定位权限', 'error');

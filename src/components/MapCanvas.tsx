@@ -63,6 +63,9 @@ export function MapCanvas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const activeBaseDatum =
+    layers.find((l) => l.role === 'base' && l.visible)?.datum ?? 'WGS84';
+
   useEffect(() => {
     controllerRef.current?.syncLayers(layers, settings);
   }, [layers, settings]);
@@ -112,15 +115,16 @@ export function MapCanvas() {
     previewCandidate,
     singleRoutePreview,
     navigationSession,
+    activeBaseDatum,
   ]);
 
   useEffect(() => {
     controllerRef.current?.syncGps(gpsPosition);
-  }, [gpsPosition]);
+  }, [gpsPosition, activeBaseDatum]);
 
   useEffect(() => {
     controllerRef.current?.syncPendingBbox(pendingBbox);
-  }, [pendingBbox]);
+  }, [pendingBbox, activeBaseDatum]);
 
   useEffect(() => {
     controllerRef.current?.setDrawBoxActive(drawBoxMode);

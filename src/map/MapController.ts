@@ -127,6 +127,7 @@ export interface MapRouteSyncPayload {
 export class MapController {
   readonly map: Map;
   private tileLayersMap = new globalThis.Map<string, TileLayer<XYZ>>();
+  private tileSourceSigMap = new globalThis.Map<string, string>();
   private currentDatum: DatumType = 'WGS84';
   private settingsRef: AppSettings;
 
@@ -142,7 +143,7 @@ export class MapController {
   private longPressTimer: number | null = null;
   private pointerDownPx: [number, number] | null = null;
   private suppressNextClick = false;
-  private layerSignature = '';
+  private lastPoiRevealZoom = 13;
 
   constructor(target: HTMLElement, initialSettings: AppSettings, callbacks: MapCallbacks) {
     this.settingsRef = initialSettings;
@@ -469,131 +470,145 @@ export class MapController {
     return fromLonLat([shifted.lon, shifted.lat]);
   }
 
-  syncLayers(layers: LayerConfig[], settings: AppSettings): void {
+  syncLayers(layers: LayerConfig[], settings: AppSettings): boolean {
+    const prevDatum = this.currentDatum;
+    const prevRevealZoom = this.lastPoiRevealZoom;
     this.settingsRef = settings;
+    this.lastPoiRevealZoom = settings.poiRevealZoom ?? 13;
     const activeBase = layers.find((l) => l.role === 'base' && l.visible);
     this.currentDatum = activeBase?.datum ?? 'WGS84';
-
-    const sig = `${settings.networkMode}|${settings.tiandituToken}|${settings.poiRevealZoom}|${layers
-      .map((l) => `${l.id}:${l.url}:${l.role}:${l.visible}:${l.opacity}`)
-      .join(';')}`;
-
-    if (sig === this.layerSignature) return;
-    this.layerSignature = sig;
 
     const keepIds = new Set(layers.map((l) => l.id));
     for (const [id, olLayer] of this.tileLayersMap.entries()) {
       if (!keepIds.has(id)) {
         this.map.removeLayer(olLayer);
         this.tileLayersMap.delete(id);
+        this.tileSourceSigMap.delete(id);
       }
     }
 
     layers.forEach((cfg) => {
-      let existing = this.tileLayersMap.get(cfg.id);
-      const source = new XYZ({
-        maxZoom: cfg.maxZoom ?? 19,
-        crossOrigin: 'anonymous',
-        attributions: cfg.attribution,
-        tileUrlFunction: (tileCoord) => {
-          if (!tileCoord) return '';
-          const [z, x, y] = tileCoord;
-          if (cfg.requiresTiandituToken && !this.settingsRef.tiandituToken.trim()) {
-            return '';
-          }
-          return buildTileUrl(cfg, z, x, y, this.settingsRef);
-        },
-        tileLoadFunction: (tile, src) => {
-          const img = (tile as ImageTile).getImage() as HTMLImageElement;
-          const [z, x, y] = tile.getTileCoord();
-          const ext = cfg.tileExt || 'png';
-          const mode = this.settingsRef.networkMode;
+      const existing = this.tileLayersMap.get(cfg.id);
+      const sourceSig = `${settings.networkMode}|${settings.tiandituToken}|${cfg.url}|${
+        cfg.maxZoom ?? 19
+      }|${cfg.tileExt ?? 'png'}|${cfg.requiresTiandituToken ? '1' : '0'}|${
+        settings.autoCacheViewedTiles ? '1' : '0'
+      }`;
+      const needsNewSource = !existing || this.tileSourceSigMap.get(cfg.id) !== sourceSig;
 
-          if (cfg.requiresTiandituToken && !this.settingsRef.tiandituToken.trim()) {
-            img.src = OFFLINE_PLACEHOLDER_DATA_URL;
-            return;
-          }
+      if (needsNewSource) {
+        const source = new XYZ({
+          maxZoom: cfg.maxZoom ?? 19,
+          crossOrigin: 'anonymous',
+          attributions: cfg.attribution,
+          tileUrlFunction: (tileCoord) => {
+            if (!tileCoord) return '';
+            const [z, x, y] = tileCoord;
+            if (cfg.requiresTiandituToken && !this.settingsRef.tiandituToken.trim()) {
+              return '';
+            }
+            return buildTileUrl(cfg, z, x, y, this.settingsRef);
+          },
+          tileLoadFunction: (tile, src) => {
+            const img = (tile as ImageTile).getImage() as HTMLImageElement;
+            const [z, x, y] = tile.getTileCoord();
+            const ext = cfg.tileExt || 'png';
+            const mode = this.settingsRef.networkMode;
 
-          const fallbackToOverzoomOrPlaceholder = () => {
-            renderOverzoomFromAncestor(cfg.id, z, x, y, ext, this.settingsRef)
-              .then((dataUrl) => {
-                img.src = dataUrl || OFFLINE_PLACEHOLDER_DATA_URL;
-              })
-              .catch(() => {
-                img.src = OFFLINE_PLACEHOLDER_DATA_URL;
-              });
-          };
-
-          const loadOnlineWithOptionalCache = () => {
-            if (!src) {
-              fallbackToOverzoomOrPlaceholder();
+            if (cfg.requiresTiandituToken && !this.settingsRef.tiandituToken.trim()) {
+              img.src = OFFLINE_PLACEHOLDER_DATA_URL;
               return;
             }
-            if (!this.settingsRef.autoCacheViewedTiles) {
-              img.src = src;
-              return;
-            }
-            fetch(src)
-              .then((res) => {
-                if (!res.ok) throw new Error('HTTP ' + res.status);
-                return res.blob();
-              })
-              .then((blob) => {
-                const objUrl = URL.createObjectURL(blob);
-                const cleanup = () => URL.revokeObjectURL(objUrl);
-                img.addEventListener('load', cleanup, { once: true });
-                img.addEventListener('error', cleanup, { once: true });
-                img.src = objUrl;
-                void putTileBlob(cfg.id, z, x, y, ext, blob, this.settingsRef);
-              })
-              .catch(() => {
+
+            const fallbackToOverzoomOrPlaceholder = () => {
+              renderOverzoomFromAncestor(cfg.id, z, x, y, ext, this.settingsRef)
+                .then((dataUrl) => {
+                  img.src = dataUrl || OFFLINE_PLACEHOLDER_DATA_URL;
+                })
+                .catch(() => {
+                  img.src = OFFLINE_PLACEHOLDER_DATA_URL;
+                });
+            };
+
+            const loadOnlineWithOptionalCache = () => {
+              if (!src) {
+                fallbackToOverzoomOrPlaceholder();
+                return;
+              }
+              if (!this.settingsRef.autoCacheViewedTiles) {
                 img.src = src;
+                return;
+              }
+              fetch(src)
+                .then((res) => {
+                  if (!res.ok) throw new Error('HTTP ' + res.status);
+                  return res.blob();
+                })
+                .then((blob) => {
+                  const objUrl = URL.createObjectURL(blob);
+                  const cleanup = () => URL.revokeObjectURL(objUrl);
+                  img.addEventListener('load', cleanup, { once: true });
+                  img.addEventListener('error', cleanup, { once: true });
+                  img.src = objUrl;
+                  void putTileBlob(cfg.id, z, x, y, ext, blob, this.settingsRef);
+                })
+                .catch(() => {
+                  img.src = src;
+                });
+            };
+
+            getTileBlob(cfg.id, z, x, y, ext, this.settingsRef)
+              .then((cached) => {
+                if (cached) {
+                  const objUrl = URL.createObjectURL(cached);
+                  const cleanup = () => URL.revokeObjectURL(objUrl);
+                  img.addEventListener('load', cleanup, { once: true });
+                  img.addEventListener('error', cleanup, { once: true });
+                  img.src = objUrl;
+                } else if (mode === 'offline') {
+                  fallbackToOverzoomOrPlaceholder();
+                } else {
+                  loadOnlineWithOptionalCache();
+                }
+              })
+              .catch(() => {
+                if (mode === 'offline') {
+                  fallbackToOverzoomOrPlaceholder();
+                } else {
+                  loadOnlineWithOptionalCache();
+                }
               });
-          };
-
-          getTileBlob(cfg.id, z, x, y, ext, this.settingsRef)
-            .then((cached) => {
-              if (cached) {
-                const objUrl = URL.createObjectURL(cached);
-                const cleanup = () => URL.revokeObjectURL(objUrl);
-                img.addEventListener('load', cleanup, { once: true });
-                img.addEventListener('error', cleanup, { once: true });
-                img.src = objUrl;
-              } else if (mode === 'offline') {
-                fallbackToOverzoomOrPlaceholder();
-              } else {
-                loadOnlineWithOptionalCache();
-              }
-            })
-            .catch(() => {
-              if (mode === 'offline') {
-                fallbackToOverzoomOrPlaceholder();
-              } else {
-                loadOnlineWithOptionalCache();
-              }
-            });
-        },
-      });
-
-      if (!existing) {
-        existing = new TileLayer({
-          source,
-          visible: cfg.visible,
-          opacity: cfg.opacity,
-          zIndex: cfg.role === 'base' ? 1 : 10,
+          },
         });
-        this.tileLayersMap.set(cfg.id, existing);
-        this.map.addLayer(existing);
-      } else {
-        existing.setSource(source);
-        existing.setVisible(cfg.visible);
-        existing.setOpacity(cfg.opacity);
-        existing.setZIndex(cfg.role === 'base' ? 1 : 10);
+
+        this.tileSourceSigMap.set(cfg.id, sourceSig);
+        if (!existing) {
+          const created = new TileLayer({
+            source,
+            visible: cfg.visible,
+            opacity: cfg.opacity,
+            zIndex: cfg.role === 'base' ? 1 : 10,
+          });
+          this.tileLayersMap.set(cfg.id, created);
+          this.map.addLayer(created);
+        } else {
+          existing.setSource(source);
+        }
+      }
+
+      const layerInstance = this.tileLayersMap.get(cfg.id);
+      if (layerInstance) {
+        layerInstance.setVisible(cfg.visible);
+        layerInstance.setOpacity(cfg.opacity);
+        layerInstance.setZIndex(cfg.role === 'base' ? 1 : 10);
       }
     });
 
-    // 刷新 POI 样式以应用新的 poiRevealZoom
-    this.poiSource.changed();
+    if (prevRevealZoom !== this.lastPoiRevealZoom) {
+      this.poiSource.changed();
+    }
+
+    return prevDatum !== this.currentDatum;
   }
 
   syncPoisAndRoute(

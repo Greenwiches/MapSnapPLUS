@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { iterateTilesInBbox } from '../geo/tileMath';
 import { buildTileUrl } from '../services/wmts';
 import type { AppSettings, LayerConfig, OfflineRegion } from '../types/models';
-import { deleteTileBlob, getTileBlob, hasTileBlob, putTileBlob } from './blobAdapter';
+import { deleteTileBlob, getTileBlob, getTileBlobSize, putTileBlob } from './blobAdapter';
 import { db } from './db';
 
 interface ActiveTaskHandle {
@@ -91,9 +91,10 @@ export async function runRegionDownload(
       const ext = job.layer.tileExt || 'png';
 
       try {
-        const exists = await hasTileBlob(job.layer.id, job.z, job.x, job.y, ext, settings);
-        if (exists) {
+        const existingSize = await getTileBlobSize(job.layer.id, job.z, job.x, job.y, ext, settings);
+        if (existingSize !== null) {
           current.downloadedCount++;
+          current.sizeBytes += existingSize;
           await flush();
           continue;
         }
