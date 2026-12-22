@@ -1,0 +1,425 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import type { AppSettings, StorageLocationMode } from '../types/models';
+import { db } from './db';
+
+/** 桌面浏览器 File System Access API 目录句柄（会话内有效，不强依赖跨平台） */
+let webDirHandle: FileSystemDirectoryHandle | null = null;
+
+function sanitizeSubPath(raw: string): string {
+  const cleaned = raw.trim().replace(/^\/+|\/+$/g, '').replace(/\.\./g, '');
+  return cleaned || 'MapSnapPLUS';
+}
+
+function getNativeDirConfig(settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>): {
+  directory: Directory;
+  basePath: string;
+} {
+  if (settings.storageLocationMode === 'documents') {
+    return {
+      directory: Directory.Documents,
+      basePath: 'MapSnapPLUS',
+    };
+  }
+  if (settings.storageLocationMode === 'custom_dir') {
+    return {
+      directory: Directory.Documents,
+      basePath: sanitizeSubPath(settings.customStoragePath),
+    };
+  }
+  return {
+    directory: Directory.Data,
+    basePath: 'MapSnapPLUS',
+  };
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const clean = base64.includes(',') ? base64.split(',')[1] : base64;
+  const binary = atob(clean);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function extToMime(ext: string): string {
+  const low = ext.toLowerCase();
+  if (low === 'jpg' || low === 'jpeg') return 'image/jpeg';
+  if (low === 'webp') return 'image/webp';
+  return 'image/png';
+}
+
+async function getNestedDir(
+  root: FileSystemDirectoryHandle,
+  segments: string[],
+  create: boolean
+): Promise<FileSystemDirectoryHandle> {
+  let curr = root;
+  for (const seg of segments) {
+    curr = await curr.getDirectoryHandle(seg, { create });
+  }
+  return curr;
+}
+
+export function tileKey(layerId: string, z: number, x: number, y: number): string {
+  return `${layerId}/${z}/${x}/${y}`;
+}
+
+export function isWebDirectoryPickerSupported(): boolean {
+  return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+}
+
+export function getActiveWebDirName(): string | null {
+  return webDirHandle?.name ?? null;
+}
+
+/**
+ * 让用户选择自定义目录（桌面 Chrome/Edge 调用系统目录选择器；Android 提示设置 Documents 子路径）
+ */
+export async function pickCustomDirectory(): Promise<{
+  mode: StorageLocationMode;
+  label: string;
+} | null> {
+  if (Capacitor.isNativePlatform()) {
+    return null;
+  }
+  if (!isWebDirectoryPickerSupported()) {
+    throw new Error('当前浏览器不支持直接授权本地文件夹，请改用 Chrome/Edge 或保持默认离线库');
+  }
+  const picker = (window as unknown as {
+    showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
+  }).showDirectoryPicker;
+  const handle = await picker({ mode: 'readwrite' });
+  webDirHandle = handle;
+  return { mode: 'custom_dir', label: handle.name };
+}
+
+export function getStorageDisplayLabel(settings: AppSettings): string {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const rootName = cfg.directory === Directory.Data ? '应用私有目录' : '公共 Documents';
+    return `${rootName}/${cfg.basePath}`;
+  }
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    return `本地文件夹：${webDirHandle.name}`;
+  }
+  if (settings.storageLocationMode === 'documents') {
+    return '浏览器下载目录 / IndexedDB 离线库';
+  }
+  return '浏览器 IndexedDB 离线库（默认）';
+}
+
+/** 写入单张离线瓦片 */
+export async function putTileBlob(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  blob: Blob,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  const key = tileKey(layerId, z, x, y);
+  const safeExt = ext || 'png';
+
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`;
+    const b64 = arrayBufferToBase64(await blob.arrayBuffer());
+    await Filesystem.writeFile({
+      path,
+      data: b64,
+      directory: cfg.directory,
+      recursive: true,
+    });
+    return;
+  }
+
+  // 若用户在桌面端选定了本地文件夹，同步写入文件夹副本
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const dir = await getNestedDir(
+        webDirHandle,
+        ['tiles', layerId, String(z), String(x)],
+        true
+      );
+      const fh = await dir.getFileHandle(`${y}.${safeExt}`, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    } catch {
+      // 句柄失效或权限撤销时回退 IndexedDB，不阻塞下载
+    }
+  }
+
+  await db.tileBlobs.put({
+    key,
+    layerId,
+    z,
+    x,
+    y,
+    ext: safeExt,
+    blob,
+    sizeBytes: blob.size,
+    updatedAt: Date.now(),
+  });
+}
+
+/** 读取单张离线瓦片 */
+export async function getTileBlob(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<Blob | null> {
+  const safeExt = ext || 'png';
+
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`;
+    try {
+      const res = await Filesystem.readFile({ path, directory: cfg.directory });
+      if (typeof res.data === 'string') {
+        return base64ToBlob(res.data, extToMime(safeExt));
+      }
+      return res.data;
+    } catch {
+      return null;
+    }
+  }
+
+  const key = tileKey(layerId, z, x, y);
+  const rec = await db.tileBlobs.get(key);
+  if (rec?.blob) return rec.blob;
+
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const dir = await getNestedDir(
+        webDirHandle,
+        ['tiles', layerId, String(z), String(x)],
+        false
+      );
+      const fh = await dir.getFileHandle(`${y}.${safeExt}`, { create: false });
+      return await fh.getFile();
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/** 判断瓦片是否已缓存（供断点续传快速跳过） */
+export async function hasTileBlob(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${ext || 'png'}`;
+    try {
+      await Filesystem.stat({ path, directory: cfg.directory });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const key = tileKey(layerId, z, x, y);
+  const found = await db.tileBlobs.get(key);
+  return Boolean(found);
+}
+
+/** 删除单张瓦片 */
+export async function deleteTileBlob(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${ext || 'png'}`;
+    try {
+      await Filesystem.deleteFile({ path, directory: cfg.directory });
+    } catch {
+      // ignore missing
+    }
+    return;
+  }
+  await db.tileBlobs.delete(tileKey(layerId, z, x, y));
+}
+
+/** 保存现场打卡照片 */
+export async function putPhotoBlob(
+  poiId: string,
+  filename: string,
+  blob: Blob,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const b64 = arrayBufferToBase64(await blob.arrayBuffer());
+    await Filesystem.writeFile({
+      path: `${cfg.basePath}/photos/${filename}`,
+      data: b64,
+      directory: cfg.directory,
+      recursive: true,
+    });
+  }
+  await db.photoBlobs.put({
+    key: filename,
+    poiId,
+    blob,
+    sizeBytes: blob.size,
+    createdAt: Date.now(),
+  });
+}
+
+export async function getPhotoBlob(
+  filename: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<Blob | null> {
+  const rec = await db.photoBlobs.get(filename);
+  if (rec?.blob) return rec.blob;
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    try {
+      const res = await Filesystem.readFile({
+        path: `${cfg.basePath}/photos/${filename}`,
+        directory: cfg.directory,
+      });
+      if (typeof res.data === 'string') {
+        return base64ToBlob(res.data, 'image/jpeg');
+      }
+      return res.data;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function deletePhotoBlob(
+  filename: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  await db.photoBlobs.delete(filename);
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    try {
+      await Filesystem.deleteFile({
+        path: `${cfg.basePath}/photos/${filename}`,
+        directory: cfg.directory,
+      });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * 导出文件到用户选定目录（Web 端支持写入自定义本地文件夹或触发浏览器下载；Android 写入目录并可选系统分享）
+ */
+export async function saveExportFile(
+  filename: string,
+  data: string | Uint8Array,
+  mimeType: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>,
+  shareAfterSave = false
+): Promise<{ savedPath: string }> {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  const blob = new Blob([bytes as BlobPart], { type: mimeType });
+
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/exports/${filename}`;
+    const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    const written = await Filesystem.writeFile({
+      path,
+      data: b64,
+      directory: cfg.directory,
+      recursive: true,
+    });
+    if (shareAfterSave) {
+      await Share.share({
+        title: filename,
+        url: written.uri,
+        dialogTitle: '分享或导入至 ArcGIS',
+      });
+    }
+    return { savedPath: written.uri };
+  }
+
+  // Web 自定义本地文件夹直写
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const exportsDir = await getNestedDir(webDirHandle, ['exports'], true);
+      const fh = await exportsDir.getFileHandle(filename, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { savedPath: `${webDirHandle.name}/exports/${filename}` };
+    } catch {
+      // 回退浏览器下载
+    }
+  }
+
+  // 标准浏览器下载
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  return { savedPath: `浏览器默认下载目录/${filename}` };
+}
+
+/** 获取离线存储统计 */
+export async function getStorageSummary(): Promise<{
+  tileCount: number;
+  tileBytes: number;
+  photoCount: number;
+  photoBytes: number;
+}> {
+  let tileBytes = 0;
+  let tileCount = 0;
+  await db.tileBlobs.each((rec) => {
+    tileCount++;
+    tileBytes += rec.sizeBytes || rec.blob.size || 0;
+  });
+  let photoBytes = 0;
+  let photoCount = 0;
+  await db.photoBlobs.each((rec) => {
+    photoCount++;
+    photoBytes += rec.sizeBytes || rec.blob.size || 0;
+  });
+  return { tileCount, tileBytes, photoCount, photoBytes };
+}
+
+/** 清空 IndexedDB 瓦片缓存 */
+export async function clearAllTileCache(): Promise<void> {
+  await db.tileBlobs.clear();
+}
