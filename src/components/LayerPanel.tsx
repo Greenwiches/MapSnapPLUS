@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Check,
   Download,
   Eye,
   EyeOff,
@@ -8,8 +9,10 @@ import {
   Loader2,
   MapPin,
   Move,
+  Pencil,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   buildSidecarFileNames,
@@ -73,17 +76,19 @@ export function LayerPanel() {
   const setLayerOpacity = useAppStore((s) => s.setLayerOpacity);
   const addCustomLayer = useAppStore((s) => s.addCustomLayer);
   const deleteCustomLayer = useAppStore((s) => s.deleteCustomLayer);
-  const activateTiandituDefault = useAppStore((s) => s.activateTiandituDefault);
   const startGeorefOverlay = useAppStore((s) => s.startGeorefOverlay);
   const addDirectCustomOverlay = useAppStore((s) => s.addDirectCustomOverlay);
   const toggleCustomOverlay = useAppStore((s) => s.toggleCustomOverlay);
   const setCustomOverlayOpacity = useAppStore((s) => s.setCustomOverlayOpacity);
   const reeditCustomOverlay = useAppStore((s) => s.reeditCustomOverlay);
+  const renameCustomOverlay = useAppStore((s) => s.renameCustomOverlay);
   const deleteCustomOverlay = useAppStore((s) => s.deleteCustomOverlay);
   const flyTo = useAppStore((s) => s.flyTo);
-  const openTab = useAppStore((s) => s.openTab);
   const openConfirm = useAppStore((s) => s.openConfirm);
   const showToast = useAppStore((s) => s.showToast);
+
+  const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
+  const [editingOverlayName, setEditingOverlayName] = useState('');
 
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
@@ -164,6 +169,8 @@ export function LayerPanel() {
 
     const low = imgFile.name.toLowerCase();
     const isTiff = low.endsWith('.tif') || low.endsWith('.tiff');
+    const extMatch = imgFile.name.match(/(\.[^.]+)$/);
+    const fileExt = extMatch ? extMatch[1].toLowerCase() : isTiff ? '.tif' : '.png';
     const baseName = imgFile.name.replace(/\.[^.]+$/, '');
     const id = `ov_${Date.now()}`;
     const blobKey = `${id}_${imgFile.name.replace(/[^\w.\-一-龥]/g, '_')}`;
@@ -198,6 +205,7 @@ export function LayerPanel() {
               kind: 'local_geotiff',
               blobKey,
               fileName: imgFile.name,
+              fileExt,
               imgWidth,
               imgHeight,
               centerWgs84: { lon: cLon, lat: cLat },
@@ -205,8 +213,9 @@ export function LayerPanel() {
               heightMeters: Math.abs(bbox[3] - bbox[1]) * metersPerLat,
               rotationDeg: 0,
               geotiffBboxWgs84: [bbox[0], bbox[1], bbox[2], bbox[3]],
+              storageMode: 'copy_to_app',
               visible: true,
-              opacity: 0.85,
+              opacity: 1,
               createdAt: Date.now(),
             };
             await addDirectCustomOverlay(overlay, imgFile);
@@ -236,13 +245,15 @@ export function LayerPanel() {
           kind: isTiff ? 'local_geotiff' : 'local_image',
           blobKey,
           fileName: imgFile.name,
+          fileExt,
           imgWidth,
           imgHeight,
           ...parsed,
           worldFileName: worldFile.name,
           worldFileText: worldText,
+          storageMode: 'copy_to_app',
           visible: true,
-          opacity: 0.85,
+          opacity: 1,
           createdAt: Date.now(),
         };
         await addDirectCustomOverlay(overlay, imgFile);
@@ -256,23 +267,25 @@ export function LayerPanel() {
     startGeorefOverlay(
       {
         id,
-        name: baseName,
+        name: '',
         kind: isTiff ? 'local_geotiff' : 'local_image',
         blobKey,
         fileName: imgFile.name,
+        fileExt,
         imgWidth,
         imgHeight,
         centerWgs84: mapCenterWgs84,
         widthMeters,
         heightMeters,
         rotationDeg: 0,
+        storageMode: 'copy_to_app',
         visible: true,
         opacity: 0.78,
         createdAt: Date.now(),
       },
       imgFile
     );
-    showToast('未检测到坐标文件，请拖动、缩放、旋转图片对齐底图', 'info');
+    showToast('可单指拖动、双指缩放与旋转对齐底图', 'info');
   };
 
   /** 网络地址导入（COG GeoTIFF / 普通网络图片，可选配套 World File） */
@@ -419,26 +432,7 @@ export function LayerPanel() {
   return (
     <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-5 bg-[#f6f2e9]">
       <section className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold text-[#1c2420]">底图图层（单选）</h3>
-          {!settings.tiandituToken.trim() ? (
-            <button
-              type="button"
-              onClick={() => openTab('settings')}
-              className="atlas-press text-[10px] font-semibold text-[#6d460d] bg-[#b88028]/16 hover:bg-[#b88028]/24 px-2.5 py-0.5 rounded-full"
-            >
-              填「浏览器端」天地图 Token
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void activateTiandituDefault()}
-              className="atlas-press text-[10px] font-semibold text-[#1e5641] bg-[#1e5641]/14 hover:bg-[#1e5641]/22 px-2.5 py-0.5 rounded-full"
-            >
-              切天地图中文
-            </button>
-          )}
-        </div>
+        <h3 className="text-xs font-bold text-[#1c2420]">底图图层</h3>
         <div className="space-y-1.5">
           {baseLayers.map((l) => (
             <div
@@ -454,20 +448,13 @@ export function LayerPanel() {
                 onClick={() => void selectBaseLayer(l.id)}
                 className="flex-1 text-left min-w-0"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <span
                     className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
                       l.visible ? 'border-[#f6f2e9] bg-[#d95d39]' : 'border-[#8c928c]'
                     }`}
                   />
                   <span className="text-[13px] font-semibold truncate">{l.name}</span>
-                  <span
-                    className={`text-[9.5px] font-instrument uppercase shrink-0 ml-auto ${
-                      l.visible ? 'text-[#f6f2e9]/75' : 'text-[#5f6862]'
-                    }`}
-                  >
-                    {l.protocol} · {l.datum}
-                  </span>
                 </div>
               </button>
               {!l.builtin && (
@@ -495,8 +482,9 @@ export function LayerPanel() {
         </div>
       </section>
 
+      {Boolean(settings.showOverlayLabelsInLayerPanel) && (
       <section className="space-y-2">
-        <h3 className="text-xs font-bold text-[#1c2420]">注记叠加层（可多选）</h3>
+        <h3 className="text-xs font-bold text-[#1c2420]">注记叠加层</h3>
         <div className="space-y-2">
           {overlayLayers.map((l) => (
             <div key={l.id} className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 space-y-2">
@@ -552,6 +540,7 @@ export function LayerPanel() {
           ))}
         </div>
       </section>
+      )}
 
       {/* 手绘地图 / 遥感影像 / COG GeoTIFF 导入与手动地理配准 */}
       <section className="space-y-2.5 pt-3 border-t border-[#1c2420]/10">
@@ -631,59 +620,100 @@ export function LayerPanel() {
             {customOverlays.map((ov) => (
               <div key={ov.id} className="rounded-2xl bg-[#eae3d2]/75 px-3 py-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void toggleCustomOverlay(ov.id)}
-                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                  >
-                    {ov.visible ? (
-                      <Eye className="w-4 h-4 text-[#1e5641] shrink-0" />
-                    ) : (
-                      <EyeOff className="w-4 h-4 text-[#7c837c] shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#1c2420] truncate">{ov.name}</div>
-                      <div className="text-[10px] font-instrument text-[#5f6862]">
-                        {ov.kind} · 旋转 {ov.rotationDeg.toFixed(1)}°
-                      </div>
-                    </div>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => flyTo(ov.centerWgs84.lon, ov.centerWgs84.lat)}
-                      className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#1c2420]"
-                      title="定位到该影像"
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => reeditCustomOverlay(ov.id)}
-                      className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#1e5641]"
-                      title="重新手动配准"
-                    >
-                      <Move className="w-3.5 h-3.5" />
-                    </button>
-                    {ov.worldFileText && (
+                  {editingOverlayId === ov.id ? (
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <input
+                        type="text"
+                        value={editingOverlayName}
+                        onChange={(e) => setEditingOverlayName(e.target.value)}
+                        className="flex-1 min-w-0 text-xs bg-[#f6f2e9] rounded-xl px-2.5 py-1 outline-none"
+                        autoFocus
+                      />
                       <button
                         type="button"
-                        onClick={() => void handleDownloadSidecar(ov)}
-                        className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#b88028]"
-                        title="导出同名 World File (.pgw/.jgw) 与 .prj"
+                        onClick={() => {
+                          void renameCustomOverlay(ov.id, editingOverlayName);
+                          setEditingOverlayId(null);
+                        }}
+                        className="p-1.5 rounded-full bg-[#1e5641] text-[#f6f2e9]"
+                        title="保存名称"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void deleteCustomOverlay(ov.id)}
-                      className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#b43c2a]"
-                      title="移除此影像"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingOverlayId(null)}
+                        className="p-1.5 rounded-full bg-[#f6f2e9] text-[#5f6862]"
+                        title="取消"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void toggleCustomOverlay(ov.id)}
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                      >
+                        {ov.visible ? (
+                          <Eye className="w-4 h-4 text-[#1e5641] shrink-0" />
+                        ) : (
+                          <EyeOff className="w-4 h-4 text-[#7c837c] shrink-0" />
+                        )}
+                        <div className="text-xs font-semibold text-[#1c2420] truncate">
+                          {ov.name}
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingOverlayId(ov.id);
+                            setEditingOverlayName(ov.name);
+                          }}
+                          className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#5f6862]"
+                          title="重命名"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => flyTo(ov.centerWgs84.lon, ov.centerWgs84.lat)}
+                          className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#1c2420]"
+                          title="定位到该影像"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => reeditCustomOverlay(ov.id)}
+                          className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#1e5641]"
+                          title="重新手动配准"
+                        >
+                          <Move className="w-3.5 h-3.5" />
+                        </button>
+                        {ov.worldFileText && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadSidecar(ov)}
+                            className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#b88028]"
+                            title="导出坐标文件"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void deleteCustomOverlay(ov.id)}
+                          className="p-1.5 rounded-full hover:bg-[#f6f2e9] text-[#b43c2a]"
+                          title="移除此影像"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
                 {ov.visible && (
                   <div className="flex items-center gap-2 pl-6">

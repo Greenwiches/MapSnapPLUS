@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
-import { Compass, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
+import { Compass, Eraser, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 export function MapFloatingControls() {
@@ -12,7 +12,17 @@ export function MapFloatingControls() {
   const gpsPosition = useAppStore((s) => s.gpsPosition);
   const mapZoom = useAppStore((s) => s.mapZoom);
   const mapRotationRad = useAppStore((s) => s.mapRotationRad);
+  const searchedPois = useAppStore((s) => s.searchedPois);
+  const pinnedAois = useAppStore((s) => s.pinnedAois);
+  const singleRoutePreview = useAppStore((s) => s.singleRoutePreview);
+  const navigationSession = useAppStore((s) => s.navigationSession);
+  const cachedRoutes = useAppStore((s) => s.cachedRoutes);
+  const activeTripId = useAppStore((s) => s.activeTripId);
+  const routeMode = useAppStore((s) => s.routeMode);
+
   const fitToActivePois = useAppStore((s) => s.fitToActivePois);
+  const collapseAllSheets = useAppStore((s) => s.collapseAllSheets);
+  const clearAllMapOverlaysAndRoutes = useAppStore((s) => s.clearAllMapOverlaysAndRoutes);
   const setGpsPosition = useAppStore((s) => s.setGpsPosition);
   const setIsTrackingGps = useAppStore((s) => s.setIsTrackingGps);
   const flyTo = useAppStore((s) => s.flyTo);
@@ -149,9 +159,30 @@ export function MapFloatingControls() {
 
   const rotationDeg = (mapRotationRad * 180) / Math.PI;
   const showCompass = Math.abs(rotationDeg) > 1;
+  const hasActiveTripRoute = cachedRoutes.some(
+    (r) => r.id === `route_${activeTripId}_${routeMode}`
+  );
+  const canErase =
+    searchedPois.length > 0 ||
+    Object.keys(pinnedAois).length > 0 ||
+    Boolean(singleRoutePreview) ||
+    Boolean(navigationSession) ||
+    hasActiveTripRoute;
 
   return (
     <div className="flex flex-col items-center gap-2.5 z-20">
+      {canErase && (
+        <button
+          type="button"
+          onClick={() => void clearAllMapOverlaysAndRoutes()}
+          title="清除路线、导航与临时搜索标记"
+          aria-label="清除路线与临时标记"
+          className="atlas-press atlas-glass w-10 h-10 rounded-full flex items-center justify-center text-[#ea6a24] hover:bg-[#eae3d2]"
+        >
+          <Eraser className="w-4 h-4" />
+        </button>
+      )}
+
       {showCompass && (
         <button
           type="button"
@@ -191,7 +222,10 @@ export function MapFloatingControls() {
 
       <button
         type="button"
-        onClick={fitToActivePois}
+        onClick={() => {
+          collapseAllSheets();
+          fitToActivePois();
+        }}
         title="缩放至当前行程全部点位"
         className="atlas-press atlas-glass w-10 h-10 rounded-full flex items-center justify-center text-[#1c2420] hover:bg-[#eae3d2]"
       >

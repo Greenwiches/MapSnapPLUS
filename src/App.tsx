@@ -1,16 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import {
-  ChevronDown,
   ChevronUp,
   Compass,
   Download,
-  Eraser,
   FileOutput,
   Layers,
   Settings,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { CartographicFrame } from './components/CartographicFrame';
@@ -36,12 +33,12 @@ const ExportPanel = lazy(() => import('./components/ExportPanel'));
 const SettingsPanel = lazy(() => import('./components/SettingsPanel'));
 const ShareCardModal = lazy(() => import('./components/ShareCardModal'));
 
-const TABS: Array<{ id: ActiveTab; label: string; eyebrow: string; Icon: typeof Compass }> = [
-  { id: 'trip', label: '行程', eyebrow: 'TRIP PLAN', Icon: Compass },
-  { id: 'layers', label: '图层', eyebrow: 'MAP LAYERS', Icon: Layers },
-  { id: 'offline', label: '离线', eyebrow: 'OFFLINE MAPS', Icon: Download },
-  { id: 'export', label: '导出', eyebrow: 'EXPORT & BACKUP', Icon: FileOutput },
-  { id: 'settings', label: '设置', eyebrow: 'SETTINGS', Icon: Settings },
+const TABS: Array<{ id: ActiveTab; label: string; Icon: typeof Compass }> = [
+  { id: 'trip', label: '行程', Icon: Compass },
+  { id: 'layers', label: '图层', Icon: Layers },
+  { id: 'offline', label: '离线', Icon: Download },
+  { id: 'export', label: '导出', Icon: FileOutput },
+  { id: 'settings', label: '设置', Icon: Settings },
 ];
 
 export function App() {
@@ -50,6 +47,8 @@ export function App() {
   const setIsOnline = useAppStore((s) => s.setIsOnline);
 
   const panelOpen = useAppStore((s) => s.panelOpen);
+  const panelCollapsed = useAppStore((s) => s.panelCollapsed);
+  const setPanelCollapsed = useAppStore((s) => s.setPanelCollapsed);
   const activeTab = useAppStore((s) => s.activeTab);
   const openTab = useAppStore((s) => s.openTab);
   const closePanel = useAppStore((s) => s.closePanel);
@@ -60,22 +59,52 @@ export function App() {
   const singleRoutePreview = useAppStore((s) => s.singleRoutePreview);
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
   const previewCandidate = useAppStore((s) => s.previewCandidate);
-  const searchedPois = useAppStore((s) => s.searchedPois);
-  const pinnedAois = useAppStore((s) => s.pinnedAois);
-  const clearSearchedPoisAndAois = useAppStore((s) => s.clearSearchedPoisAndAois);
   const georefDraft = useAppStore((s) => s.georefDraft);
   const pickRoutePointMode = useAppStore((s) => s.pickRoutePointMode);
   const setPickRoutePointMode = useAppStore((s) => s.setPickRoutePointMode);
   const requestLocationQuietly = useAppStore((s) => s.requestLocationQuietly);
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const shareModalOpen = useAppStore((s) => s.shareModalOpen);
-
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
-
-  const pois = useAppStore((s) => s.pois);
-  const mapZoom = useAppStore((s) => s.mapZoom);
   const settings = useAppStore((s) => s.settings);
-  const zoomBy = useAppStore((s) => s.zoomBy);
+
+  // 工作台抽屉按住抓手上下丝滑拖拽收起/展开
+  const [asideDragY, setAsideDragY] = useState(0);
+  const asideStartYRef = useRef<number | null>(null);
+  const asidePtrIdRef = useRef<number | null>(null);
+  const asideMovedRef = useRef(false);
+
+  const handleAsidePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, select, textarea, a')) return;
+    asideStartYRef.current = e.clientY;
+    asidePtrIdRef.current = e.pointerId;
+    asideMovedRef.current = false;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleAsidePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (asideStartYRef.current === null || asidePtrIdRef.current !== e.pointerId) return;
+    const dy = e.clientY - asideStartYRef.current;
+    if (Math.abs(dy) > 4) asideMovedRef.current = true;
+    if (!panelCollapsed) {
+      setAsideDragY(dy > 0 ? Math.min(260, dy) : Math.max(-24, dy * 0.25));
+    } else {
+      setAsideDragY(dy < 0 ? Math.max(-180, dy) : Math.min(20, dy * 0.25));
+    }
+  };
+
+  const handleAsidePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (asideStartYRef.current === null || asidePtrIdRef.current !== e.pointerId) return;
+    const dy = e.clientY - asideStartYRef.current;
+    asideStartYRef.current = null;
+    asidePtrIdRef.current = null;
+    setAsideDragY(0);
+    if (!panelCollapsed && dy > 44) {
+      setPanelCollapsed(true);
+    } else if (panelCollapsed && dy < -32) {
+      setPanelCollapsed(false);
+    }
+  };
 
   useEffect(() => {
     void init();
@@ -91,10 +120,6 @@ export function App() {
       return () => window.clearTimeout(t);
     }
   }, [initialized, settings.onboardingCompleted, requestLocationQuietly, checkAppUpdate]);
-
-  useEffect(() => {
-    if (panelOpen) setPanelCollapsed(false);
-  }, [panelOpen, activeTab]);
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
@@ -149,17 +174,6 @@ export function App() {
   };
 
   const tabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
-  const showZoomHint =
-    !navigationSession &&
-    !panelOpen &&
-    !selectedPoiId &&
-    !previewCandidate &&
-    !singleRoutePreview &&
-    !georefDraft &&
-    pois.length > 0 &&
-    mapZoom < settings.poiRevealZoom - 0.5;
-
-  const hasPinnedTemp = searchedPois.length > 0 || Object.keys(pinnedAois).length > 0;
 
   const hideBottomDock = Boolean(
     navigationSession || selectedPoiId || previewCandidate || singleRoutePreview || georefDraft
@@ -170,7 +184,7 @@ export function App() {
       {/* 100% 全屏主地图画布 */}
       <MapCanvas />
 
-      {/* 复古博物测绘图廓微框 & 经纬坐标铭牌 */}
+      {/* 经纬坐标铭牌（仅桌面端左下角显示，无白色边框） */}
       <CartographicFrame />
 
       {/* 顶部悬浮圆润搜索舱 */}
@@ -194,105 +208,84 @@ export function App() {
         <button
           type="button"
           onClick={() => setPickRoutePointMode(null)}
-          className="fixed top-[78px] left-1/2 -translate-x-1/2 z-30 bg-[#1e5641] text-[#f6f2e9] text-xs font-semibold px-4 py-2 rounded-full shadow-lg"
+          className="fixed top-[78px] left-1/2 -translate-x-1/2 z-30 bg-[#1a73e8] text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg"
         >
-          点击地图选择{pickRoutePointMode === 'origin' ? '起点' : '终点'}（点击此处取消）
+          点击地图选择{pickRoutePointMode === 'origin' ? '起点' : '终点'}（点击取消）
         </button>
       )}
 
-      {/* 右侧圆润药丸仪器控制柱 */}
-      <div className="fixed right-3.5 top-[78px] md:top-3.5 z-20 safe-top">
+      {/* 右侧圆润药丸仪器控制柱（含无文字圆形橡皮擦按钮，导航态下移避开顶部指引条） */}
+      <div
+        className={`fixed right-3.5 z-20 safe-top ${
+          navigationSession ? 'top-[108px]' : 'top-[78px] md:top-3.5'
+        }`}
+      >
         <MapFloatingControls />
       </div>
 
-      {/* 低缩放提示：放大显示已收藏地点（移动端抬高以避开比例尺） */}
-      {showZoomHint && (
-        <button
-          type="button"
-          onClick={() => zoomBy(Math.ceil(settings.poiRevealZoom - mapZoom))}
-          className="fixed bottom-[122px] md:bottom-[88px] left-1/2 -translate-x-1/2 z-20 atlas-press bg-[#1c2420]/90 hover:bg-[#1c2420] backdrop-blur-md text-[#f6f2e9] text-xs font-medium px-4 py-2 rounded-full shadow-lg inline-flex items-center gap-2 whitespace-nowrap"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-[#d95d39]" />
-          <span>
-            放大至 <span className="font-instrument">Z{settings.poiRevealZoom}</span> 显示{' '}
-            <span className="font-instrument">{pois.length}</span> 个收藏地点
-          </span>
-        </button>
-      )}
-
-      {/* 保留的临时搜索点与 AOI 范围清除按钮 */}
-      {hasPinnedTemp && !navigationSession && !georefDraft && (
-        <button
-          type="button"
-          onClick={clearSearchedPoisAndAois}
-          className="fixed left-3.5 top-[78px] z-20 atlas-press atlas-glass px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#1c2420] inline-flex items-center gap-1.5"
-        >
-          <Eraser className="w-3.5 h-3.5 text-[#ea6a24]" />
-          <span>
-            清除搜索与范围
-            {searchedPois.length > 0 ? ` (${searchedPois.length})` : ''}
-          </span>
-        </button>
-      )}
-
-      {/* 按需展开的圆润羊皮纸工作台（支持点击收起为底部小尾巴，露出完整地图） */}
+      {/* 按需展开的圆润羊皮纸工作台（支持按住顶部抓手丝滑下拉收起成小尾巴，无英文眉题） */}
       {panelOpen && !navigationSession && !georefDraft && (
         <aside
-          className={`fixed z-35 left-0 right-0 md:left-3.5 md:right-auto md:w-[376px] atlas-surface flex flex-col overflow-hidden safe-bottom transition-all duration-200 ${
+          style={{
+            transform: asideDragY !== 0 ? `translateY(${asideDragY}px)` : undefined,
+            transition:
+              asideDragY !== 0 ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+          className={`fixed z-35 left-0 right-0 md:left-3.5 md:right-auto md:w-[376px] atlas-surface flex flex-col overflow-hidden safe-bottom ${
             panelCollapsed
               ? 'bottom-3.5 left-3.5 right-3.5 md:bottom-auto md:top-[76px] h-[54px] rounded-[24px]'
-              : 'bottom-0 h-[62vh] md:bottom-auto md:top-[76px] md:h-[calc(100dvh-166px)] rounded-t-[28px] md:rounded-[28px]'
+              : 'bottom-0 h-[64vh] md:bottom-auto md:top-[76px] md:h-[calc(100dvh-166px)] rounded-t-[28px] md:rounded-[28px]'
           }`}
         >
           <div
-            onClick={() => panelCollapsed && setPanelCollapsed(false)}
-            className={`px-5 pt-2 pb-2.5 border-b border-[#1c2420]/8 flex items-center justify-between shrink-0 ${
-              panelCollapsed ? 'cursor-pointer h-full py-0 border-b-0' : ''
+            onPointerDown={handleAsidePointerDown}
+            onPointerMove={handleAsidePointerMove}
+            onPointerUp={handleAsidePointerEnd}
+            onPointerCancel={handleAsidePointerEnd}
+            onClick={() => {
+              if (panelCollapsed && !asideMovedRef.current) {
+                setPanelCollapsed(false);
+              }
+            }}
+            className={`px-5 border-b border-[#1c2420]/8 flex flex-col justify-center shrink-0 touch-none select-none ${
+              panelCollapsed
+                ? 'cursor-pointer h-full border-b-0'
+                : 'pt-2 pb-2.5 cursor-grab active:cursor-grabbing'
             }`}
           >
-            <div className="min-w-0">
-              {!panelCollapsed && (
-                <p className="text-[9px] font-instrument tracking-[0.18em] text-[#b88028] font-semibold uppercase">
-                  {tabMeta.eyebrow}
-                </p>
-              )}
+            <div className="flex justify-center pb-1">
+              <span className="w-10 h-1 rounded-full bg-[#1c2420]/22" />
+            </div>
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold font-editorial text-[#1c2420] leading-tight truncate">
                 {tabMeta.label}
-                {panelCollapsed && (
-                  <span className="ml-2 text-[11px] font-sans font-normal text-[#5f6862]">
-                    点击展开面板
-                  </span>
-                )}
               </h2>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPanelCollapsed((v) => !v);
-                }}
-                aria-label={panelCollapsed ? '展开面板' : '收起面板'}
-                title={panelCollapsed ? '展开面板' : '收起以查看地图'}
-                className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
-              >
-                {panelCollapsed ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {panelCollapsed && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPanelCollapsed(false);
+                    }}
+                    aria-label="展开面板"
+                    className="atlas-press w-7 h-7 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
+                  >
+                    <ChevronUp className="w-4 h-4" />
+                  </button>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closePanel();
-                }}
-                aria-label="关闭面板"
-                className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closePanel();
+                  }}
+                  aria-label="关闭面板"
+                  className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
           {!panelCollapsed && (
@@ -327,7 +320,7 @@ export function App() {
         </nav>
       )}
 
-      {/* POI 详情卡 / 路线规划卡 / 配准工具条 / 导航 HUD / 手动添加标点 / 新手引导 / 位置授权 / 更新弹窗 / 确认弹窗 */}
+      {/* 详情卡 / 路线规划卡 / 配准工具条 / 导航 HUD / 手动添加标点 / 新手引导 / 位置授权 / 更新弹窗 / 确认弹窗 */}
       <PoiDetailSheet />
       <RoutePreviewCard />
       <GeorefOverlayToolbar />

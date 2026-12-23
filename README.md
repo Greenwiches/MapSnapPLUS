@@ -6,7 +6,7 @@
 
 **离线 / 在线双模出行地图 · 复古博物图志美学 × 专业 GIS 数据流**
 
-> **v4.0 现已发布**：定制 App 图标与启动页 · 位置权限弹窗 · 免梯子高德 AOI 与精准门过滤 · 手绘地图/遥感影像/COG 手动地理配准 · 可下拉折叠小尾巴卡片 · GitHub Release 自动检查更新。前往 [**Releases**](https://github.com/Greenwiches/MapSnapPLUS/releases/latest) 直接下载最新 Android APK。
+> **v5.0 现已发布**：极简清爽中文 UI · 钴蓝/天青蓝高对比轨迹配色 · 导航与大图详情融合卡片（可下拉收起/拉出看多方案与精简路线） · 长按拖动排序与大号停留时间调节 · 双指捏合/旋转手绘与遥感配准（原图无压缩，可选复制或仅存坐标） · 6 色小人位置图标 · 圆形橡皮擦一键清除路线与标记。前往 [**Releases**](https://github.com/Greenwiches/MapSnapPLUS/releases/latest) 直接下载最新 Android APK。
 
 基于 **OpenLayers 10** + **React 19** + **TypeScript** + **Capacitor Android** 构建的全屏地图应用。  
 为日常出行、城市漫游与野外踏勘提供**永久收藏 POI、同屏多方案导航与步骤详情、园区 AOI 与出入口联动、终身防重复离线地图、自定义影像地理配准、以及与 ArcGIS Pro 无缝对接的 WGS-84 双向导出**。
@@ -16,7 +16,7 @@
 [![OpenLayers](https://img.shields.io/badge/OpenLayers-10-b88028?style=flat-square)](https://openlayers.org/)
 [![Capacitor](https://img.shields.io/badge/Capacitor-9_Android-d95d39?style=flat-square&logo=capacitor&logoColor=white)](https://capacitorjs.com/)
 [![Release](https://img.shields.io/github/v/release/Greenwiches/MapSnapPLUS?style=flat-square&color=163C63&label=Release)](https://github.com/Greenwiches/MapSnapPLUS/releases/latest)
-[![Vitest](https://img.shields.io/badge/Tests-55_passed-2a7b5c?style=flat-square&logo=vitest&logoColor=white)](./src)
+[![Vitest](https://img.shields.io/badge/Tests-62_passed-2a7b5c?style=flat-square&logo=vitest&logoColor=white)](./src)
 [![Android APK](https://img.shields.io/github/actions/workflow/status/Greenwiches/MapSnapPLUS/android-apk.yml?label=Android%20APK&style=flat-square&logo=android&logoColor=white)](./.github/workflows/android-apk.yml)
 
 <br />
@@ -210,7 +210,7 @@ npm install
 
 npm run dev        # 启动开发服务器
 npm run typecheck  # TypeScript 严格类型检查
-npm run test:run   # 运行全部 Vitest 单元测试（12 个测试文件 / 55 条用例）
+npm run test:run   # 运行全部 Vitest 单元测试（13 个测试文件 / 62 条用例）
 npm run build      # 生产构建（已配置按需懒加载与分包）
 ```
 

@@ -41,6 +41,7 @@ export function MapCanvas() {
   const openTripRouteInspector = useAppStore((s) => s.openTripRouteInspector);
   const handleMapPickedRoutePoint = useAppStore((s) => s.handleMapPickedRoutePoint);
   const updateGeorefDraft = useAppStore((s) => s.updateGeorefDraft);
+  const collapseAllSheets = useAppStore((s) => s.collapseAllSheets);
   const setPendingPin = useAppStore((s) => s.setPendingPin);
   const setPendingBbox = useAppStore((s) => s.setPendingBbox);
   const setDrawBoxMode = useAppStore((s) => s.setDrawBoxMode);
@@ -63,6 +64,8 @@ export function MapCanvas() {
       },
       onPickRoutePoint: (coord) => void handleMapPickedRoutePoint(coord),
       onDragGeorefCenter: (center) => updateGeorefDraft({ centerWgs84: center }),
+      onTransformGeorefDraft: (patch) => updateGeorefDraft(patch),
+      onClickBlankMap: () => collapseAllSheets(),
       onLongPressMap: (coord) =>
         setPendingPin({ lonWgs84: coord.lon, latWgs84: coord.lat }),
       onBoxDrawn: (bbox) => {

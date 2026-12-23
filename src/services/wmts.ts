@@ -183,7 +183,7 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
   },
   {
     id: 'tianditu-img-w',
-    name: '天地图影像 (WMTS)',
+    name: '天地图影像',
     role: 'base',
     protocol: 'wmts',
     url: 'https://t{s}.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={tk}',
@@ -207,7 +207,7 @@ export const DEFAULT_LAYERS: LayerConfig[] = [
   },
   {
     id: 'tianditu-vec-w',
-    name: '天地图矢量 (WMTS)',
+    name: '天地图矢量',
     role: 'base',
     protocol: 'wmts',
     url: 'https://t{s}.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={tk}',

@@ -38,10 +38,7 @@ export function OnboardingModal() {
         {/* 顶部图册眉题与进度指示 */}
         <div className="px-6 pt-5 pb-3.5 flex items-center justify-between border-b border-[#1c2420]/10">
           <div>
-            <div className="text-[10px] font-instrument uppercase tracking-[0.14em] text-[#b88028] font-semibold">
-              Field Atlas · MapSnapPLUS
-            </div>
-            <h2 className="font-editorial text-lg font-bold text-[#1c2420] mt-0.5">
+            <h2 className="font-editorial text-lg font-bold text-[#1c2420]">
               欢迎使用
             </h2>
           </div>

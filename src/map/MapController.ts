@@ -17,7 +17,7 @@ import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
 import ImageCanvasSource from 'ol/source/ImageCanvas';
 import VectorSource from 'ol/source/Vector';
 import XYZ from 'ol/source/XYZ';
-import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
+import { Circle as CircleStyle, Fill, Icon, Stroke, Style, Text } from 'ol/style';
 import { inverseFromLayerDatum, transformForLayerDatum } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
 import { computeOverlayCornersWgs84 } from '../geo/georef';
@@ -128,6 +128,51 @@ export interface RouteOptionRenderItem {
   selected: boolean;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return `rgba(26, 115, 232, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(26, 115, 232, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+const userAvatarIconCache = new globalThis.Map<string, Icon>();
+
+function getUserAvatarIcon(colorHex: string, isCached: boolean): Icon {
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex : '#1a73e8';
+  const cacheKey = `${safeColor}|${isCached ? '1' : '0'}`;
+  const hit = userAvatarIconCache.get(cacheKey);
+  if (hit) return hit;
+
+  const fill = isCached ? '#6d7a72' : safeColor;
+  const opacity = isCached ? '0.86' : '1';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+    <defs>
+      <filter id="s" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.28"/>
+      </filter>
+    </defs>
+    <g filter="url(#s)" opacity="${opacity}">
+      <circle cx="22" cy="22" r="16" fill="#ffffff"/>
+      <circle cx="22" cy="22" r="13" fill="${fill}"/>
+      <circle cx="22" cy="18" r="4.6" fill="#ffffff"/>
+      <path d="M13.5 30.2c1.2-4.6 4.4-7 8.5-7s7.3 2.4 8.5 7" fill="#ffffff"/>
+    </g>
+  </svg>`;
+
+  const icon = new Icon({
+    src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    anchor: [0.5, 0.5],
+    scale: 0.95,
+  });
+  userAvatarIconCache.set(cacheKey, icon);
+  return icon;
+}
+
 export interface MapCallbacks {
   onSelectPoi: (poiId: string | null) => void;
   onSelectSearchedPoi: (searchedId: string) => void;
@@ -135,6 +180,8 @@ export interface MapCallbacks {
   onSelectRouteOption: (optionId: string | undefined, scope: 'preview' | 'trip') => void;
   onPickRoutePoint: (coordWgs84: CoordinateWgs84) => void;
   onDragGeorefCenter: (centerWgs84: CoordinateWgs84) => void;
+  onTransformGeorefDraft: (patch: Partial<CustomImageOverlay>) => void;
+  onClickBlankMap: () => void;
   onLongPressMap: (coordWgs84: CoordinateWgs84) => void;
   onBoxDrawn: (bboxWgs84: BBoxWgs84) => void;
   onViewChange: (centerWgs84: CoordinateWgs84, zoom: number, rotationRad: number) => void;
@@ -159,12 +206,11 @@ export class MapController {
   private overlayCfgMap = new globalThis.Map<string, CustomImageOverlay>();
   private overlayLoadingSet = new Set<string>();
   private georefDragActive = false;
-  private georefDragging = false;
-  private georefDragStartPx: [number, number] | null = null;
-  private georefDragStartCenter3857: [number, number] | null = null;
   private georefActiveDraftId: string | null = null;
+  private activeGeorefPointers = new globalThis.Map<number, { x: number; y: number }>();
   private currentDatum: DatumType = 'WGS84';
   private settingsRef: AppSettings;
+  private lastUserMarkerColor = '#1a73e8';
 
   private aoiSource = new VectorSource();
   private chainSource = new VectorSource();
@@ -187,6 +233,7 @@ export class MapController {
   constructor(target: HTMLElement, initialSettings: AppSettings, callbacks: MapCallbacks) {
     this.settingsRef = initialSettings;
     this.lastPoiRevealZoom = initialSettings.poiRevealZoom ?? 13;
+    this.lastUserMarkerColor = initialSettings.userMarkerColor ?? '#1a73e8';
     this.callbacks = callbacks;
 
     // 主体 AOI 范围多边形层：半透明透底掩膜 + 橙色外轮廓线，不加繁杂文字标注
@@ -269,13 +316,13 @@ export class MapController {
           ];
         }
 
-        // 未选中的备选路线：圆润柔和暖灰绿宽线，置于主路线下方
+        // 未选中的备选路线：柔和浅灰蓝宽线，置于主路线下方
         if (!isSelected) {
           return [
             new Style({
               zIndex: 2,
               stroke: new Stroke({
-                color: 'rgba(246, 242, 233, 0.92)',
+                color: 'rgba(255, 255, 255, 0.92)',
                 width: 9,
                 lineCap: 'round',
                 lineJoin: 'round',
@@ -284,7 +331,7 @@ export class MapController {
             new Style({
               zIndex: 3,
               stroke: new Stroke({
-                color: '#8a9d92',
+                color: '#93b4e0',
                 width: 5.2,
                 lineCap: 'round',
                 lineJoin: 'round',
@@ -293,13 +340,13 @@ export class MapController {
           ];
         }
 
-        // 主选路线：复古国家公园松石深绿（导航态为更亮翡翠绿），羊皮纸宽外描边
-        const mainColor = kind === 'nav' ? '#2a7b5c' : '#1e5641';
+        // 主选路线：高对比钴蓝（导航态为亮天青蓝），避免与卫星/绿地底图冲突
+        const mainColor = kind === 'nav' ? '#0ea5e9' : '#1a73e8';
         return [
           new Style({
             zIndex: 10,
             stroke: new Stroke({
-              color: 'rgba(246, 242, 233, 0.98)',
+              color: 'rgba(255, 255, 255, 0.98)',
               width: kind === 'nav' ? 12 : 11,
               lineCap: 'round',
               lineJoin: 'round',
@@ -332,12 +379,12 @@ export class MapController {
             font: selected
               ? '700 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
               : '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
-            fill: new Fill({ color: selected ? '#f6f2e9' : '#1c2420' }),
+            fill: new Fill({ color: selected ? '#ffffff' : '#1c2420' }),
             backgroundFill: new Fill({
-              color: selected ? '#1e5641' : 'rgba(246, 242, 233, 0.96)',
+              color: selected ? '#1a73e8' : 'rgba(255, 255, 255, 0.95)',
             }),
             backgroundStroke: new Stroke({
-              color: selected ? '#f6f2e9' : 'rgba(28, 36, 32, 0.25)',
+              color: selected ? '#ffffff' : 'rgba(26, 115, 232, 0.35)',
               width: selected ? 2 : 1.2,
             }),
             padding: [4, 9, 4, 9],
@@ -412,24 +459,21 @@ export class MapController {
       style: (feat) => {
         const kind = feat.get('kind');
         const isCached = Boolean(feat.get('isCached'));
+        const userColor = this.settingsRef.userMarkerColor ?? '#1a73e8';
         if (kind === 'accuracy') {
           return new Style({
             fill: new Fill({
-              color: isCached ? 'rgba(95, 104, 98, 0.1)' : 'rgba(30, 86, 65, 0.14)',
+              color: isCached ? 'rgba(109, 122, 114, 0.12)' : hexToRgba(userColor, 0.16),
             }),
             stroke: new Stroke({
-              color: isCached ? 'rgba(95, 104, 98, 0.35)' : 'rgba(30, 86, 65, 0.45)',
+              color: isCached ? 'rgba(109, 122, 114, 0.4)' : hexToRgba(userColor, 0.48),
               width: 1.4,
               lineDash: isCached ? [4, 4] : undefined,
             }),
           });
         }
         return new Style({
-          image: new CircleStyle({
-            radius: 8,
-            fill: new Fill({ color: isCached ? '#6d7a72' : '#1e5641' }),
-            stroke: new Stroke({ color: '#f6f2e9', width: 3.2 }),
-          }),
+          image: getUserAvatarIcon(userColor, isCached),
         });
       },
     });
@@ -568,13 +612,10 @@ export class MapController {
     };
 
     viewport.addEventListener('pointerdown', (e) => {
-      if (this.georefDragActive && this.georefActiveDraftId && e.button === 0) {
+      if (this.georefDragActive && this.georefActiveDraftId && (e.pointerType !== 'mouse' || e.button === 0)) {
         const draftCfg = this.overlayCfgMap.get(this.georefActiveDraftId);
         if (draftCfg) {
-          this.georefDragging = true;
-          this.georefDragStartPx = [e.clientX, e.clientY];
-          const [mx, my] = this.toMapCoord(draftCfg.centerWgs84.lon, draftCfg.centerWgs84.lat);
-          this.georefDragStartCenter3857 = [mx, my];
+          this.activeGeorefPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
           viewport.setPointerCapture?.(e.pointerId);
           e.stopPropagation();
           e.preventDefault();
@@ -595,20 +636,79 @@ export class MapController {
     }, true);
 
     viewport.addEventListener('pointermove', (e) => {
-      if (this.georefDragging && this.georefDragStartPx && this.georefDragStartCenter3857 && this.georefActiveDraftId) {
-        const res = this.map.getView().getResolution() ?? 1;
-        const dx = (e.clientX - this.georefDragStartPx[0]) * res;
-        const dy = -(e.clientY - this.georefDragStartPx[1]) * res;
-        const newMx = this.georefDragStartCenter3857[0] + dx;
-        const newMy = this.georefDragStartCenter3857[1] + dy;
-        const [lon, lat] = toLonLat([newMx, newMy]);
-        const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
-        const cur = this.overlayCfgMap.get(this.georefActiveDraftId);
-        if (cur) {
-          this.overlayCfgMap.set(this.georefActiveDraftId, { ...cur, centerWgs84: wgs });
+      if (
+        this.georefDragActive &&
+        this.georefActiveDraftId &&
+        this.activeGeorefPointers.has(e.pointerId)
+      ) {
+        const curCfg = this.overlayCfgMap.get(this.georefActiveDraftId);
+        if (!curCfg) return;
+        const prevPt = this.activeGeorefPointers.get(e.pointerId)!;
+        const nextPt = { x: e.clientX, y: e.clientY };
+
+        if (this.activeGeorefPointers.size === 1) {
+          // 单指拖动平移
+          const res = this.map.getView().getResolution() ?? 1;
+          const dx = (nextPt.x - prevPt.x) * res;
+          const dy = -(nextPt.y - prevPt.y) * res;
+          const [mx, my] = this.toMapCoord(curCfg.centerWgs84.lon, curCfg.centerWgs84.lat);
+          const [lon, lat] = toLonLat([mx + dx, my + dy]);
+          const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
+          this.activeGeorefPointers.set(e.pointerId, nextPt);
+          this.overlayCfgMap.set(this.georefActiveDraftId, { ...curCfg, centerWgs84: wgs });
           this.overlayLayerMap.get(this.georefActiveDraftId)?.getSource()?.changed();
+          this.callbacks.onTransformGeorefDraft({ centerWgs84: wgs });
+        } else if (this.activeGeorefPointers.size >= 2) {
+          // 双指同步捏合缩放 + 双指旋转 + 中点平移
+          const entries = Array.from(this.activeGeorefPointers.entries());
+          const p0Prev = entries[0][1];
+          const p1Prev = entries[1][1];
+          this.activeGeorefPointers.set(e.pointerId, nextPt);
+          const p0Next = this.activeGeorefPointers.get(entries[0][0])!;
+          const p1Next = this.activeGeorefPointers.get(entries[1][0])!;
+
+          const dPrev = Math.hypot(p1Prev.x - p0Prev.x, p1Prev.y - p0Prev.y);
+          const dNext = Math.hypot(p1Next.x - p0Next.x, p1Next.y - p0Next.y);
+          const scaleFactor = dPrev > 8 ? Math.max(0.5, Math.min(2.0, dNext / dPrev)) : 1;
+
+          const aPrev = Math.atan2(p1Prev.y - p0Prev.y, p1Prev.x - p0Prev.x);
+          const aNext = Math.atan2(p1Next.y - p0Next.y, p1Next.x - p0Next.x);
+          let dAngleDeg = ((aNext - aPrev) * 180) / Math.PI;
+          if (dAngleDeg > 180) dAngleDeg -= 360;
+          if (dAngleDeg < -180) dAngleDeg += 360;
+
+          let nextRot = curCfg.rotationDeg + dAngleDeg;
+          if (nextRot > 180) nextRot -= 360;
+          if (nextRot < -180) nextRot += 360;
+          nextRot = Math.round(nextRot * 10) / 10;
+
+          const nextW = Math.max(20, Math.min(300000, curCfg.widthMeters * scaleFactor));
+          const ratio = curCfg.widthMeters > 0 ? nextW / curCfg.widthMeters : 1;
+          const nextH = Math.max(20, Math.min(300000, curCfg.heightMeters * ratio));
+
+          const midPrevX = (p0Prev.x + p1Prev.x) / 2;
+          const midPrevY = (p0Prev.y + p1Prev.y) / 2;
+          const midNextX = (p0Next.x + p1Next.x) / 2;
+          const midNextY = (p0Next.y + p1Next.y) / 2;
+          const res = this.map.getView().getResolution() ?? 1;
+          const [mx, my] = this.toMapCoord(curCfg.centerWgs84.lon, curCfg.centerWgs84.lat);
+          const [lon, lat] = toLonLat([
+            mx + (midNextX - midPrevX) * res,
+            my - (midNextY - midPrevY) * res,
+          ]);
+          const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
+
+          const patch: Partial<CustomImageOverlay> = {
+            centerWgs84: wgs,
+            widthMeters: nextW,
+            heightMeters: nextH,
+            rotationDeg: nextRot,
+          };
+          this.overlayCfgMap.set(this.georefActiveDraftId, { ...curCfg, ...patch });
+          this.overlayLayerMap.get(this.georefActiveDraftId)?.getSource()?.changed();
+          this.callbacks.onTransformGeorefDraft(patch);
         }
-        this.callbacks.onDragGeorefCenter(wgs);
+
         e.stopPropagation();
         e.preventDefault();
         return;
@@ -621,17 +721,47 @@ export class MapController {
       }
     }, true);
 
-    const endGeorefDrag = () => {
-      if (this.georefDragging) {
-        this.georefDragging = false;
-        this.georefDragStartPx = null;
-        this.georefDragStartCenter3857 = null;
+    const endGeorefDrag = (e: PointerEvent) => {
+      if (this.activeGeorefPointers.has(e.pointerId)) {
+        this.activeGeorefPointers.delete(e.pointerId);
+        e.stopPropagation();
       }
       cancelLongPress();
     };
     viewport.addEventListener('pointerup', endGeorefDrag, true);
     viewport.addEventListener('pointercancel', endGeorefDrag, true);
     viewport.addEventListener('pointerleave', cancelLongPress);
+
+    // 桌面端配准态滚轮缩放图片（按住 Shift 滚轮旋转）
+    viewport.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.georefDragActive || !this.georefActiveDraftId) return;
+        const curCfg = this.overlayCfgMap.get(this.georefActiveDraftId);
+        if (!curCfg) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (e.shiftKey) {
+          let nextRot = curCfg.rotationDeg + (e.deltaY > 0 ? 1.5 : -1.5);
+          if (nextRot > 180) nextRot -= 360;
+          if (nextRot < -180) nextRot += 360;
+          nextRot = Math.round(nextRot * 10) / 10;
+          this.overlayCfgMap.set(this.georefActiveDraftId, { ...curCfg, rotationDeg: nextRot });
+          this.overlayLayerMap.get(this.georefActiveDraftId)?.getSource()?.changed();
+          this.callbacks.onTransformGeorefDraft({ rotationDeg: nextRot });
+        } else {
+          const factor = e.deltaY > 0 ? 0.92 : 1.09;
+          const nextW = Math.max(20, Math.min(300000, curCfg.widthMeters * factor));
+          const ratio = curCfg.widthMeters > 0 ? nextW / curCfg.widthMeters : 1;
+          const nextH = Math.max(20, Math.min(300000, curCfg.heightMeters * ratio));
+          const patch = { widthMeters: nextW, heightMeters: nextH };
+          this.overlayCfgMap.set(this.georefActiveDraftId, { ...curCfg, ...patch });
+          this.overlayLayerMap.get(this.georefActiveDraftId)?.getSource()?.changed();
+          this.callbacks.onTransformGeorefDraft(patch);
+        }
+      },
+      { capture: true, passive: false }
+    );
 
     viewport.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -755,7 +885,7 @@ export class MapController {
         return;
       }
 
-      this.callbacks.onSelectPoi(null);
+      this.callbacks.onClickBlankMap();
     });
 
     this.map.on('moveend', () => {
@@ -776,8 +906,10 @@ export class MapController {
   syncLayers(layers: LayerConfig[], settings: AppSettings): boolean {
     const prevDatum = this.currentDatum;
     const prevRevealZoom = this.lastPoiRevealZoom;
+    const prevUserColor = this.lastUserMarkerColor;
     this.settingsRef = settings;
     this.lastPoiRevealZoom = settings.poiRevealZoom ?? 13;
+    this.lastUserMarkerColor = settings.userMarkerColor ?? '#1a73e8';
     const activeBase = layers.find((l) => l.role === 'base' && l.visible);
     this.currentDatum = activeBase?.datum ?? 'WGS84';
 
@@ -926,6 +1058,9 @@ export class MapController {
 
     if (prevRevealZoom !== this.lastPoiRevealZoom) {
       this.poiSource.changed();
+    }
+    if (prevUserColor !== this.lastUserMarkerColor) {
+      this.gpsSource.changed();
     }
 
     return prevDatum !== this.currentDatum;
@@ -1166,7 +1301,8 @@ export class MapController {
         const image = await tiff.getImage();
         const iw = image.getWidth();
         const ih = image.getHeight();
-        const maxSide = 1200;
+        // 尽量保持原图分辨率不压缩（仅超过 4096 保护内存时才按比例缩放）
+        const maxSide = 4096;
         const scale = Math.min(1, maxSide / Math.max(iw, ih));
         const dw = Math.max(1, Math.round(iw * scale));
         const dh = Math.max(1, Math.round(ih * scale));
@@ -1308,6 +1444,8 @@ export class MapController {
             const f = tl[1];
 
             ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.setTransform(a, b, c, d, e, f);
             ctx.drawImage(drawable, 0, 0, dw, dh);
             ctx.restore();

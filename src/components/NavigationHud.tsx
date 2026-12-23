@@ -5,8 +5,6 @@ import {
   AlertTriangle,
   ArrowUp,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Play,
   RefreshCw,
@@ -20,14 +18,19 @@ import {
   isOffRoute,
   projectPositionOnRoute,
 } from '../geo/navigation';
+import { simplifyRouteSteps } from '../geo/routeSteps';
 import { useAppStore } from '../store/useAppStore';
+import { DraggableSheet } from './DraggableSheet';
 
 export function NavigationHud() {
   const nav = useAppStore((s) => s.navigationSession);
+  const navSheetCollapsed = useAppStore((s) => s.navSheetCollapsed);
+  const setNavSheetCollapsed = useAppStore((s) => s.setNavSheetCollapsed);
   const gpsPosition = useAppStore((s) => s.gpsPosition);
   const pois = useAppStore((s) => s.pois);
   const setGpsPosition = useAppStore((s) => s.setGpsPosition);
   const flyTo = useAppStore((s) => s.flyTo);
+  const switchNavigationOption = useAppStore((s) => s.switchNavigationOption);
   const updateNavigationSession = useAppStore((s) => s.updateNavigationSession);
   const recalculateNavigationRoute = useAppStore((s) => s.recalculateNavigationRoute);
   const stopNavigation = useAppStore((s) => s.stopNavigation);
@@ -35,7 +38,6 @@ export function NavigationHud() {
   const showToast = useAppStore((s) => s.showToast);
 
   const [dismissedArrive, setDismissedArrive] = useState(false);
-  const [bottomCollapsed, setBottomCollapsed] = useState(false);
   const simIdxRef = useRef(0);
   const followGpsRef = useRef(nav?.followGps ?? true);
 
@@ -145,6 +147,12 @@ export function NavigationHud() {
     return projectPositionOnRoute(pos, nav.route);
   }, [nav, gpsPosition]);
 
+  const simplifiedSteps = useMemo(() => {
+    if (!nav) return [];
+    const raw = nav.route.segments.flatMap((seg) => seg.steps);
+    return simplifyRouteSteps(raw, nav.route.mode);
+  }, [nav]);
+
   if (!nav || !projection) return null;
 
   const offRoute = gpsPosition ? isOffRoute(projection.distanceToRouteM, 50) : false;
@@ -160,20 +168,27 @@ export function NavigationHud() {
   const etaStr = `${String(etaDate.getHours()).padStart(2, '0')}:${String(
     etaDate.getMinutes()
   ).padStart(2, '0')}`;
+  const headlineInstruction =
+    (nav.route.mode === 'transit' ? simplifiedSteps[0]?.instruction : undefined) ??
+    projection.nextStep?.instruction ??
+    simplifiedSteps[0]?.instruction ??
+    `前往 ${nav.destName}`;
+  const navOptions = nav.options ?? [];
 
   return (
     <>
+      {/* 顶部简洁指引条 */}
       <div className="fixed top-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[468px] z-40 safe-top space-y-2">
         <div className="rounded-[24px] bg-[#1c2420] text-[#f6f2e9] shadow-2xl px-4 py-3 flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#2a7b5c] flex items-center justify-center shrink-0">
-            <ArrowUp className="w-6 h-6 text-[#f6f2e9]" />
+          <div className="w-11 h-11 rounded-2xl bg-[#1a73e8] flex items-center justify-center shrink-0">
+            <ArrowUp className="w-6 h-6 text-[#ffffff]" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] font-instrument text-[#f3c677] font-semibold">
+            <div className="text-[11px] font-instrument text-[#93c5fd] font-semibold">
               前方 {formatDistance(projection.distanceToNextStepM)}
             </div>
             <div className="text-sm font-bold leading-snug line-clamp-2 font-editorial">
-              {projection.nextStep?.instruction ?? `前往 ${nav.destName}`}
+              {headlineInstruction}
             </div>
           </div>
           <button
@@ -181,6 +196,7 @@ export function NavigationHud() {
             onClick={stopNavigation}
             className="atlas-press w-9 h-9 rounded-full bg-white/12 hover:bg-white/22 text-[#f6f2e9] flex items-center justify-center shrink-0"
             title="退出导航"
+            aria-label="退出导航"
           >
             <X className="w-4 h-4" />
           </button>
@@ -204,7 +220,7 @@ export function NavigationHud() {
         )}
 
         {arrived && !dismissedArrive && (
-          <div className="rounded-2xl bg-[#1e5641] text-[#f6f2e9] px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
+          <div className="rounded-2xl bg-[#1a73e8] text-[#ffffff] px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
             <span className="flex items-center gap-1.5 truncate">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               已抵达「{nav.destName}」
@@ -217,7 +233,7 @@ export function NavigationHud() {
                     void togglePoiVisited(destPoi.id);
                     setDismissedArrive(true);
                   }}
-                  className="atlas-press px-3 py-1 rounded-full bg-[#f6f2e9] text-[#1e5641] text-[11px] font-bold"
+                  className="atlas-press px-3 py-1 rounded-full bg-white text-[#1a73e8] text-[11px] font-bold"
                 >
                   标记已到
                 </button>
@@ -225,89 +241,196 @@ export function NavigationHud() {
               <button
                 type="button"
                 onClick={() => setDismissedArrive(true)}
-                className="px-2 py-1 rounded-full bg-white/15 text-[#f6f2e9] text-[11px]"
+                className="px-2 py-1 rounded-full bg-white/15 text-white text-[11px]"
               >
-                收起
+                关闭
               </button>
             </div>
           </div>
         )}
       </div>
 
-      <div className="fixed bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[468px] z-40 safe-bottom">
-        <div className="atlas-surface rounded-[24px] px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => setBottomCollapsed((v) => !v)}
-            className="w-full flex justify-center pb-1"
-            aria-label={bottomCollapsed ? '展开导航底部栏' : '收起导航底部栏'}
-          >
-            <span className="w-9 h-1 rounded-full bg-[#1c2420]/20" />
-          </button>
-          <div className="flex items-center justify-between gap-2">
+      {/* 底部融合导航 + 路线详情卡片（可随时下拉收起成小尾巴，随时拉出看完整路线与方案） */}
+      <DraggableSheet
+        collapsed={navSheetCollapsed}
+        onCollapsedChange={setNavSheetCollapsed}
+        className="fixed bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[468px] max-h-[58dvh] flex flex-col z-40 safe-bottom"
+        peekContent={
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="min-w-0">
               <div className="text-sm font-bold font-instrument text-[#1c2420] truncate">
+                {formatDuration(projection.remainingDurationS)}
+                <span className="text-xs font-medium text-[#5f6862] ml-2">
+                  剩 {formatDistance(projection.remainingM)} · {etaStr}到
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateNavigationSession({ followGps: !nav.followGps });
+                }}
+                className={`atlas-press w-7 h-7 rounded-full flex items-center justify-center ${
+                  nav.followGps
+                    ? 'bg-[#1a73e8] text-white'
+                    : 'bg-[#eae3d2] text-[#5f6862]'
+                }`}
+                title="切换视角跟随"
+              >
+                <Compass className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stopNavigation();
+                }}
+                className="atlas-press w-7 h-7 rounded-full bg-[#eae3d2] text-[#1c2420] flex items-center justify-center"
+                title="退出导航"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        }
+        header={
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold font-instrument text-[#1c2420] truncate">
                 {formatDuration(projection.remainingDurationS)}
                 <span className="text-xs font-medium text-[#5f6862] ml-2">
                   剩 {formatDistance(projection.remainingM)}
                 </span>
               </div>
-              {!bottomCollapsed && (
-                <div className="text-[11px] text-[#5f6862] truncate">
-                  预计 <span className="font-instrument font-semibold">{etaStr}</span> 抵达 ·{' '}
-                  {nav.destName}
-                </div>
-              )}
+              <div className="text-[11px] text-[#5f6862] truncate">
+                预计 <span className="font-instrument font-semibold">{etaStr}</span> 抵达 ·{' '}
+                {nav.destName}
+              </div>
             </div>
-
             <div className="flex items-center gap-1.5 shrink-0">
-              {!bottomCollapsed && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDismissedArrive(false);
-                      updateNavigationSession({ simulating: !nav.simulating });
-                      if (!nav.simulating) showToast('已开启沿线模拟行进', 'info');
-                    }}
-                    className={`atlas-press px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 ${
-                      nav.simulating
-                        ? 'bg-[#d95d39] text-[#f6f2e9]'
-                        : 'bg-[#eae3d2] text-[#1c2420] hover:bg-[#e0d7c3]'
-                    }`}
-                  >
-                    {nav.simulating ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                    <span>{nav.simulating ? '停止' : '模拟'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateNavigationSession({ followGps: !nav.followGps })}
-                    className={`atlas-press w-8 h-8 rounded-full flex items-center justify-center ${
-                      nav.followGps
-                        ? 'bg-[#1e5641] text-[#f6f2e9]'
-                        : 'bg-[#eae3d2] text-[#5f6862]'
-                    }`}
-                    title="切换视角跟随"
-                  >
-                    <Compass className="w-4 h-4" />
-                  </button>
-                </>
-              )}
               <button
                 type="button"
-                onClick={() => setBottomCollapsed((v) => !v)}
-                className="atlas-press w-7 h-7 rounded-full bg-[#eae3d2] text-[#1c2420] flex items-center justify-center"
+                onClick={() => {
+                  setDismissedArrive(false);
+                  updateNavigationSession({ simulating: !nav.simulating });
+                  if (!nav.simulating) showToast('已开启沿线模拟行进', 'info');
+                }}
+                className={`atlas-press px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1 ${
+                  nav.simulating
+                    ? 'bg-[#d95d39] text-[#f6f2e9]'
+                    : 'bg-[#eae3d2] text-[#1c2420] hover:bg-[#e0d7c3]'
+                }`}
               >
-                {bottomCollapsed ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                {nav.simulating ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                <span>{nav.simulating ? '停止' : '模拟'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateNavigationSession({ followGps: !nav.followGps })}
+                className={`atlas-press w-8 h-8 rounded-full flex items-center justify-center ${
+                  nav.followGps
+                    ? 'bg-[#1a73e8] text-white'
+                    : 'bg-[#eae3d2] text-[#5f6862]'
+                }`}
+                title="切换视角跟随"
+              >
+                <Compass className="w-4 h-4" />
               </button>
             </div>
           </div>
+        }
+      >
+        <div className="p-4 space-y-3">
+          {/* 多方案快捷切换（融合自大图详情） */}
+          {navOptions.length > 1 && (
+            <div
+              className={`grid gap-2 ${
+                navOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+              }`}
+            >
+              {navOptions.map((opt, idx) => {
+                const selected = opt.id === (nav.selectedOptionId ?? nav.route.selectedOptionId);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => void switchNavigationOption(opt.id)}
+                    className={`atlas-press text-left rounded-2xl p-2.5 border transition min-w-0 ${
+                      selected
+                        ? 'bg-[#1a73e8] text-white border-[#1a73e8] shadow-sm'
+                        : 'bg-[#eae3d2] text-[#1c2420] border-transparent hover:bg-[#e0d7c3]'
+                    }`}
+                  >
+                    <div className="text-[10px] font-semibold opacity-85 truncate">
+                      {opt.label || `方案 ${idx + 1}`}
+                    </div>
+                    <div className="text-sm font-bold font-instrument mt-0.5 truncate">
+                      {formatDuration(opt.durationS)}
+                    </div>
+                    <p className="text-[10px] font-instrument opacity-80 mt-0.5 truncate">
+                      {formatDistance(opt.distanceM)}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 精简路线步骤 */}
+          <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 space-y-1.5">
+            <div className="text-xs font-semibold text-[#1c2420]">路线</div>
+            <div className="max-h-44 overflow-y-auto thin-scroll space-y-1 pt-1 border-t border-[#1c2420]/8">
+              {nav.originName && (
+                <div className="flex items-center gap-2 text-[11px] font-semibold text-[#1a73e8] px-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#1a73e8] shrink-0" />
+                  <span className="truncate">{nav.originName}</span>
+                </div>
+              )}
+              {simplifiedSteps.length === 0 ? (
+                <p className="text-[11px] text-[#5f6862] px-1.5 py-1">
+                  沿地图高亮路线直达即可。
+                </p>
+              ) : (
+                <ol className="space-y-1">
+                  {simplifiedSteps.map((st, idx) => (
+                    <li key={idx}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (st.endCoordWgs84) {
+                            flyTo(st.endCoordWgs84[0], st.endCoordWgs84[1], 16);
+                          }
+                        }}
+                        className={`w-full text-left flex items-start gap-2 text-[11px] rounded-lg px-1.5 py-1 ${
+                          idx === 0
+                            ? 'bg-[#1a73e8]/10 text-[#1c2420] font-semibold'
+                            : 'text-[#1c2420] hover:bg-[#f6f2e9]/75'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full bg-[#1a73e8]/16 text-[#1a73e8] font-instrument text-[9.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
+                        <span className="flex-1 leading-snug">
+                          {st.instruction}
+                        </span>
+                        <span className="font-instrument text-[10px] text-[#5f6862] shrink-0 text-right leading-tight">
+                          {formatDistance(st.distanceM)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-[#d95d39] px-1.5 pt-0.5">
+                <span className="w-2 h-2 rounded-full bg-[#d95d39] shrink-0" />
+                <span className="truncate">{nav.destName}</span>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      </DraggableSheet>
     </>
   );
 }

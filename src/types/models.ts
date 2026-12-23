@@ -201,6 +201,10 @@ export interface AppSettings {
   locationModalDismissed?: boolean;
   /** 用户选择忽略的更新版本号（如 '4.1.0'） */
   ignoredUpdateVersion?: string;
+  /** 图层面板是否显示「注记叠加层」选项（默认关闭） */
+  showOverlayLabelsInLayerPanel?: boolean;
+  /** 地图本人位置小人头像图标主色 */
+  userMarkerColor?: string;
 }
 
 /** 用户自定义导入的手绘地图 / 遥感影像 / COG GeoTIFF 叠加层 */
@@ -228,6 +232,10 @@ export interface CustomImageOverlay {
   worldFileText?: string;
   /** 若源 COG 自带地理参考边界 */
   geotiffBboxWgs84?: BBoxWgs84;
+  /** 配准后的文件存储策略：copy_to_app=复制原图至软件目录；reference_only=仅在软件目录生成坐标文件 */
+  storageMode?: 'copy_to_app' | 'reference_only';
+  /** 原始文件扩展名（含点，如 .jpg / .png / .tif） */
+  fileExt?: string;
   visible: boolean;
   opacity: number;
   createdAt: number;
@@ -334,6 +342,8 @@ export interface ConfirmDialogState {
 export interface SingleRoutePreviewState {
   /** custom = 自定义起终点/单点规划；trip_view = 查看当前行程已规划路线详情 */
   sourceKind: 'custom' | 'trip_view';
+  /** 关闭「大图详情」后自动返回的面板标签页 */
+  returnToTab?: ActiveTab;
   origin: RouteEndpoint;
   destination: RouteEndpoint;
   destPoiId: string;
@@ -353,6 +363,10 @@ export interface ActiveNavigationSession {
   destPoiId?: string;
   destName: string;
   destCoord: CoordinateWgs84;
+  originName?: string;
+  /** 融合大图详情：导航中保留多方案列表供随时切换 */
+  options?: RouteOptionSummary[];
+  selectedOptionId?: string;
   followGps: boolean;
   simulating: boolean;
   startedAt: number;

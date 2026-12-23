@@ -113,6 +113,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   poiRevealZoom: 13,
   searchHistory: [],
   locationPermissionPrompted: false,
+  showOverlayLabelsInLayerPanel: false,
+  userMarkerColor: '#1a73e8',
 };
 
 /** 首次启动写入默认行程与内置图层（幂等，并同步更新内置合规字段） */
@@ -139,12 +141,26 @@ export async function ensureInitialData(database: MapSnapDB = db): Promise<void>
       const cur = existingMap.get(def.id);
       if (!cur) {
         updates.push(def);
-      } else if (!cur.downloadPolicy && def.downloadPolicy) {
-        updates.push({
-          ...cur,
-          downloadPolicy: def.downloadPolicy,
-          policyNote: def.policyNote,
-        });
+      } else {
+        let changed = false;
+        let next = cur;
+        if (!next.downloadPolicy && def.downloadPolicy) {
+          next = {
+            ...next,
+            downloadPolicy: def.downloadPolicy,
+            policyNote: def.policyNote,
+          };
+          changed = true;
+        }
+        // 平滑清理旧版天地图名称里的冗余 (WMTS) 后缀
+        if (
+          (def.id === 'tianditu-img-w' || def.id === 'tianditu-vec-w') &&
+          next.name.includes('(WMTS)')
+        ) {
+          next = { ...next, name: def.name };
+          changed = true;
+        }
+        if (changed) updates.push(next);
       }
     }
     if (updates.length > 0) {

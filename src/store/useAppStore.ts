@@ -110,6 +110,11 @@ export interface AppState {
 
   /** v2 全屏地图优先：面板默认收起，通过底部轻 Dock 打开 */
   panelOpen: boolean;
+  panelCollapsed: boolean;
+  poiSheetCollapsed: boolean;
+  routeSheetCollapsed: boolean;
+  navSheetCollapsed: boolean;
+  searchDropdownOpen: boolean;
   activeTab: ActiveTab;
   drawerExpanded: 'collapsed' | 'half' | 'full';
   drawBoxMode: boolean;
@@ -153,6 +158,13 @@ export interface AppState {
   openTab: (tab: ActiveTab) => void;
   closePanel: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  setPanelCollapsed: (collapsed: boolean) => void;
+  setPoiSheetCollapsed: (collapsed: boolean) => void;
+  setRouteSheetCollapsed: (collapsed: boolean) => void;
+  setNavSheetCollapsed: (collapsed: boolean) => void;
+  setSearchDropdownOpen: (open: boolean) => void;
+  collapseAllSheets: () => void;
+  clearAllMapOverlaysAndRoutes: () => Promise<void>;
   setDrawerExpanded: (state: 'collapsed' | 'half' | 'full') => void;
   setSelectedPoiId: (id: string | null) => void;
   setPreviewCandidate: (c: SearchPoiCandidate | null) => void;
@@ -185,11 +197,15 @@ export interface AppState {
   startGeorefOverlay: (draft: CustomImageOverlay, blob?: Blob | null) => void;
   updateGeorefDraft: (patch: Partial<CustomImageOverlay>) => void;
   setGeorefDragMode: (mode: 'image' | 'map') => void;
-  confirmGeorefOverlay: () => Promise<void>;
+  confirmGeorefOverlay: (options?: {
+    name?: string;
+    storageMode?: 'copy_to_app' | 'reference_only';
+  }) => Promise<void>;
   cancelGeorefOverlay: () => void;
   addDirectCustomOverlay: (overlay: CustomImageOverlay, blob?: Blob | null) => Promise<void>;
   toggleCustomOverlay: (id: string) => Promise<void>;
   setCustomOverlayOpacity: (id: string, opacity: number) => Promise<void>;
+  renameCustomOverlay: (id: string, name: string) => Promise<void>;
   reeditCustomOverlay: (id: string) => void;
   deleteCustomOverlay: (id: string) => Promise<void>;
 
@@ -234,13 +250,14 @@ export interface AppState {
   updatePreviewOrigin: (origin: RouteEndpoint) => Promise<void>;
   updatePreviewDestination: (dest: RouteEndpoint) => Promise<void>;
   swapPreviewEndpoints: () => Promise<void>;
-  openTripRouteInspector: (optionId?: string) => Promise<void>;
+  openTripRouteInspector: (optionId?: string, returnToTab?: ActiveTab) => Promise<void>;
   switchSingleRouteMode: (mode: RouteMode) => Promise<void>;
   selectSingleRouteOption: (optionId: string) => void;
   closeSingleRoutePreview: () => void;
 
   startNavigationFromPreview: () => void;
   startNavigationForActiveTrip: () => void;
+  switchNavigationOption: (optionId: string) => Promise<void>;
   updateNavigationSession: (patch: Partial<ActiveNavigationSession>) => void;
   recalculateNavigationRoute: () => Promise<void>;
   stopNavigation: () => void;
@@ -372,6 +389,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   isTrackingGps: false,
 
   panelOpen: false,
+  panelCollapsed: false,
+  poiSheetCollapsed: false,
+  routeSheetCollapsed: false,
+  navSheetCollapsed: false,
+  searchDropdownOpen: false,
   activeTab: 'trip',
   drawerExpanded: 'collapsed',
   drawBoxMode: false,
@@ -470,12 +492,51 @@ export const useAppStore = create<AppState>((set, get) => ({
   openTab: (tab) =>
     set({
       panelOpen: true,
+      panelCollapsed: false,
       activeTab: tab,
       drawerExpanded: 'half',
       selectedPoiId: null,
+      searchDropdownOpen: false,
     }),
-  closePanel: () => set({ panelOpen: false, drawerExpanded: 'collapsed' }),
-  setActiveTab: (tab) => set({ activeTab: tab, panelOpen: true, drawerExpanded: 'half' }),
+  closePanel: () => set({ panelOpen: false, panelCollapsed: false, drawerExpanded: 'collapsed' }),
+  setActiveTab: (tab) =>
+    set({ activeTab: tab, panelOpen: true, panelCollapsed: false, drawerExpanded: 'half' }),
+  setPanelCollapsed: (collapsed) => set({ panelCollapsed: collapsed }),
+  setPoiSheetCollapsed: (collapsed) => set({ poiSheetCollapsed: collapsed }),
+  setRouteSheetCollapsed: (collapsed) => set({ routeSheetCollapsed: collapsed }),
+  setNavSheetCollapsed: (collapsed) => set({ navSheetCollapsed: collapsed }),
+  setSearchDropdownOpen: (open) => set({ searchDropdownOpen: open }),
+  collapseAllSheets: () =>
+    set((s) => ({
+      searchDropdownOpen: false,
+      panelCollapsed: s.panelOpen ? true : s.panelCollapsed,
+      poiSheetCollapsed: s.selectedPoiId || s.previewCandidate ? true : s.poiSheetCollapsed,
+      routeSheetCollapsed: s.singleRoutePreview ? true : s.routeSheetCollapsed,
+      navSheetCollapsed: s.navigationSession ? true : s.navSheetCollapsed,
+    })),
+  clearAllMapOverlaysAndRoutes: async () => {
+    const { activeTripId, routeMode, cachedRoutes } = get();
+    const targetRouteId = `route_${activeTripId}_${routeMode}`;
+    const hadTripRoute = cachedRoutes.some((r) => r.id === targetRouteId);
+    if (hadTripRoute) {
+      await db.cachedRoutes.delete(targetRouteId);
+    }
+    enrichmentSeq++;
+    set((s) => ({
+      navigationSession: null,
+      singleRoutePreview: null,
+      pickRoutePointMode: null,
+      searchedPois: [],
+      pinnedAois: {},
+      previewCandidate: null,
+      activePoiEnrichment: null,
+      loadingPoiEnrichment: false,
+      cachedRoutes: hadTripRoute
+        ? s.cachedRoutes.filter((r) => r.id !== targetRouteId)
+        : s.cachedRoutes,
+    }));
+    get().showToast('已清除路线与临时标记', 'info');
+  },
   setDrawerExpanded: (state) =>
     set({ drawerExpanded: state, panelOpen: state !== 'collapsed' }),
 
@@ -489,6 +550,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       selectedPoiId: id,
       previewCandidate: null,
+      poiSheetCollapsed: false,
+      searchDropdownOpen: false,
       panelOpen: false,
       drawerExpanded: 'collapsed',
     });
@@ -517,6 +580,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const exists = s.searchedPois.some((item) => item.id === c.id);
       return {
         previewCandidate: c,
+        poiSheetCollapsed: false,
+        searchDropdownOpen: false,
         searchedPois: exists ? s.searchedPois : [...s.searchedPois, c],
         selectedPoiId: null,
         panelOpen: false,
@@ -1197,6 +1262,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       selectedPoiId: null,
       previewCandidate: null,
+      routeSheetCollapsed: false,
+      searchDropdownOpen: false,
       drawerExpanded: 'collapsed',
       panelOpen: false,
       pickRoutePointMode: null,
@@ -1297,7 +1364,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
 
-  openTripRouteInspector: async (optionId) => {
+  openTripRouteInspector: async (optionId, returnToTab) => {
     const { activeTripId, routeMode, cachedRoutes, pois } = get();
     const tripPois = getActiveTripPoisSorted(pois, activeTripId);
     const existing = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
@@ -1357,9 +1424,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedPoiId: null,
       previewCandidate: null,
       panelOpen: false,
+      routeSheetCollapsed: false,
+      searchDropdownOpen: false,
       drawerExpanded: 'collapsed',
       singleRoutePreview: {
         sourceKind: 'trip_view',
+        returnToTab,
         origin: originEp,
         destination: destEp,
         destPoiId: destEp.id,
@@ -1397,8 +1467,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  closeSingleRoutePreview: () =>
-    set({ singleRoutePreview: null, pickRoutePointMode: null }),
+  closeSingleRoutePreview: () => {
+    const retTab = get().singleRoutePreview?.returnToTab;
+    set({ singleRoutePreview: null, pickRoutePointMode: null });
+    if (retTab) {
+      set({
+        panelOpen: true,
+        panelCollapsed: false,
+        activeTab: retTab,
+        drawerExpanded: 'half',
+      });
+    }
+  },
 
   startNavigationFromPreview: () => {
     const preview = get().singleRoutePreview;
@@ -1416,6 +1496,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       segments: chosen.segments,
       isSinglePoint: true,
       transitSummary: chosen.transitSummary,
+      selectedOptionId: chosen.id,
+      alternatives: preview.options,
       updatedAt: Date.now(),
     };
     set({
@@ -1423,11 +1505,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       panelOpen: false,
       drawerExpanded: 'collapsed',
       selectedPoiId: null,
+      navSheetCollapsed: false,
       navigationSession: {
         route,
         destPoiId: preview.destPoiId,
         destName: preview.destName,
         destCoord: preview.destCoord,
+        originName: preview.origin.name,
+        options: preview.options,
+        selectedOptionId: chosen.id,
         followGps: true,
         simulating: false,
         startedAt: Date.now(),
@@ -1447,21 +1533,69 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('路线已过期，请先重新规划', 'error');
       return;
     }
+    const firstPoi = tripPois[0];
     const lastPoi = tripPois[tripPois.length - 1];
+    const options =
+      route.alternatives && route.alternatives.length > 0
+        ? route.alternatives
+        : [
+            {
+              id: route.selectedOptionId ?? 'trip_single_0',
+              label: '当前路线',
+              distanceM: route.totalDistanceM,
+              durationS: route.totalDurationS,
+              transitSummary: route.transitSummary,
+              segments: route.segments,
+            },
+          ];
     set({
       panelOpen: false,
+      singleRoutePreview: null,
       drawerExpanded: 'collapsed',
       selectedPoiId: null,
+      navSheetCollapsed: false,
       navigationSession: {
         route,
         destPoiId: lastPoi.id,
         destName: lastPoi.name,
         destCoord: { lon: lastPoi.lonWgs84, lat: lastPoi.latWgs84 },
+        originName: firstPoi.name,
+        options,
+        selectedOptionId: route.selectedOptionId ?? options[0].id,
         followGps: true,
         simulating: false,
         startedAt: Date.now(),
       },
     });
+  },
+
+  switchNavigationOption: async (optionId) => {
+    const nav = get().navigationSession;
+    if (!nav?.options?.length) return;
+    const chosen = nav.options.find((o) => o.id === optionId);
+    if (!chosen) return;
+    const updatedRoute: CachedRoute = {
+      ...nav.route,
+      selectedOptionId: chosen.id,
+      totalDistanceM: chosen.distanceM,
+      totalDurationS: chosen.durationS,
+      segments: chosen.segments,
+      transitSummary: chosen.transitSummary,
+      updatedAt: Date.now(),
+    };
+    set({
+      navigationSession: {
+        ...nav,
+        route: updatedRoute,
+        selectedOptionId: chosen.id,
+      },
+    });
+    if (!nav.route.isSinglePoint) {
+      await db.cachedRoutes.put(updatedRoute);
+      set((s) => ({
+        cachedRoutes: s.cachedRoutes.map((r) => (r.id === updatedRoute.id ? updatedRoute : r)),
+      }));
+    }
   },
 
   updateNavigationSession: (patch) =>
@@ -1786,15 +1920,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   setGeorefDragMode: (mode) => set({ georefDragMode: mode }),
   cancelGeorefOverlay: () =>
     set({ georefDraft: null, georefDraftBlob: null }),
-  confirmGeorefOverlay: async () => {
+  confirmGeorefOverlay: async (options) => {
     const draft = get().georefDraft;
     const blob = get().georefDraftBlob;
     const settings = get().settings;
     if (!draft) return;
 
+    const chosenName = (options?.name ?? draft.name).trim() || '自定义影像';
+    const safeBase = chosenName.replace(/[\\/:*?"<>|]/g, '_').trim() || `overlay_${Date.now()}`;
+    const extMatch = (draft.fileName || '').match(/(\.[^.]+)$/);
+    const fileExt = draft.fileExt || (extMatch ? extMatch[1].toLowerCase() : '.png');
+    const storageMode = options?.storageMode ?? draft.storageMode ?? 'copy_to_app';
+    const normalizedFileName = `${safeBase}${fileExt}`;
+
     const w = draft.imgWidth ?? 1024;
     const h = draft.imgHeight ?? 1024;
-    const sidecarNames = buildSidecarFileNames(draft.fileName || `${draft.name}.png`);
+    const sidecarNames = buildSidecarFileNames(normalizedFileName);
     const worldText = buildWorldFileText(
       draft.centerWgs84,
       draft.widthMeters,
@@ -1804,19 +1945,34 @@ export const useAppStore = create<AppState>((set, get) => ({
       h
     );
 
-    if (blob && draft.blobKey) {
-      await putOverlayBlob(draft.blobKey, blob, settings);
+    const isLocalFile = draft.kind === 'local_image' || draft.kind === 'local_geotiff';
+    let finalBlobKey = draft.blobKey;
+    if (isLocalFile && blob) {
+      if (storageMode === 'copy_to_app') {
+        finalBlobKey = normalizedFileName;
+        await putOverlayBlob(finalBlobKey, blob, settings);
+      } else {
+        // 沿用原文件不复制副本到软件目录
+        finalBlobKey = undefined;
+      }
     }
 
     const savedOverlay: CustomImageOverlay = {
       ...draft,
+      name: chosenName,
+      fileName: normalizedFileName,
+      fileExt,
+      blobKey: finalBlobKey,
+      storageMode,
       visible: true,
+      // 确认配准后默认恢复完全不透明
+      opacity: 1,
       worldFileName: sidecarNames.worldFileName,
       worldFileText: worldText,
     };
     await db.customOverlays.put(savedOverlay);
 
-    const sidecarRes = await saveSidecarWorldFile(
+    await saveSidecarWorldFile(
       sidecarNames.worldFileName,
       worldText,
       sidecarNames.prjFileName,
@@ -1833,7 +1989,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       georefDraft: null,
       georefDraftBlob: null,
     }));
-    get().showToast(`已完成配准，并生成坐标文件：${sidecarRes.savedPath}`, 'success');
+    get().showToast(
+      storageMode === 'reference_only' && isLocalFile
+        ? `已保存坐标文件（未复制原图）：${sidecarNames.worldFileName}`
+        : `已完成配准，已保存原图与坐标文件：${sidecarNames.worldFileName}`,
+      'success'
+    );
   },
   addDirectCustomOverlay: async (overlay, blob = null) => {
     if (blob && overlay.blobKey) {
@@ -1859,6 +2020,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!target) return;
     const clamped = Math.max(0.05, Math.min(1, opacity));
     const updated = { ...target, opacity: clamped };
+    await db.customOverlays.put(updated);
+    set((s) => ({
+      customOverlays: s.customOverlays.map((o) => (o.id === id ? updated : o)),
+    }));
+  },
+  renameCustomOverlay: async (id, name) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const target = get().customOverlays.find((o) => o.id === id);
+    if (!target) return;
+    const updated = { ...target, name: clean };
     await db.customOverlays.put(updated);
     set((s) => ({
       customOverlays: s.customOverlays.map((o) => (o.id === id ? updated : o)),

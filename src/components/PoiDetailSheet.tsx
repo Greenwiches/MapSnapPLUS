@@ -27,6 +27,8 @@ import { activeMapControllerRef } from './MapCanvas';
 export function PoiDetailSheet() {
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
   const previewCandidate = useAppStore((s) => s.previewCandidate);
+  const poiSheetCollapsed = useAppStore((s) => s.poiSheetCollapsed);
+  const setPoiSheetCollapsed = useAppStore((s) => s.setPoiSheetCollapsed);
   const activePoiEnrichment = useAppStore((s) => s.activePoiEnrichment);
   const loadingPoiEnrichment = useAppStore((s) => s.loadingPoiEnrichment);
   const pois = useAppStore((s) => s.pois);
@@ -51,13 +53,8 @@ export function PoiDetailSheet() {
   const candidate = !poi ? previewCandidate : null;
 
   const [noteDraft, setNoteDraft] = useState('');
-  const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [photoUrls, setPhotoUrls] = useState<Array<{ ref: string; url: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setSheetCollapsed(false);
-  }, [poi?.id, candidate?.id]);
 
   useEffect(() => {
     setNoteDraft(poi?.note ?? '');
@@ -170,8 +167,8 @@ export function PoiDetailSheet() {
 
   return (
     <DraggableSheet
-      collapsed={sheetCollapsed}
-      onCollapsedChange={setSheetCollapsed}
+      collapsed={poiSheetCollapsed}
+      onCollapsedChange={setPoiSheetCollapsed}
       className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[444px] max-h-[calc(100dvh-100px)] flex flex-col safe-bottom"
       peekContent={
         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -376,7 +373,10 @@ export function PoiDetailSheet() {
             </div>
             <button
               type="button"
-              onClick={() => activeMapControllerRef.current?.fitToAoi(aoi)}
+              onClick={() => {
+                activeMapControllerRef.current?.fitToAoi(aoi);
+                setPoiSheetCollapsed(true);
+              }}
               className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ea6a24] text-[#f6f2e9] text-[10.5px] font-semibold"
             >
               <Maximize2 className="w-3 h-3" />
@@ -460,13 +460,13 @@ export function PoiDetailSheet() {
         {/* 以下编辑项仅对已收藏 POI 展示 */}
         {poi && (
           <>
-            <div className="grid grid-cols-3 gap-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
               <label className="space-y-1">
                 <span className="text-[#5f6862] font-medium">所属行程</span>
                 <select
                   value={poi.tripId}
                   onChange={(e) => void updatePoi(poi.id, { tripId: e.target.value })}
-                  className="w-full text-[11px] text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
+                  className="w-full text-[11px] text-[#1c2420] bg-[#eae3d2] rounded-xl px-2.5 py-1.5 outline-none"
                 >
                   {trips.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -476,20 +476,6 @@ export function PoiDetailSheet() {
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="text-[#5f6862] font-medium">停留(分钟)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={600}
-                  step={15}
-                  value={poi.stayMinutes ?? 60}
-                  onChange={(e) =>
-                    void updatePoi(poi.id, { stayMinutes: Number(e.target.value) || 0 })
-                  }
-                  className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2.5 py-1.5 outline-none"
-                />
-              </label>
-              <label className="space-y-1">
                 <span className="text-[#5f6862] font-medium">闭馆时间</span>
                 <input
                   type="time"
@@ -497,7 +483,7 @@ export function PoiDetailSheet() {
                   onChange={(e) =>
                     void updatePoi(poi.id, { closeTime: e.target.value || undefined })
                   }
-                  className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
+                  className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2.5 py-1.5 outline-none"
                 />
               </label>
             </div>

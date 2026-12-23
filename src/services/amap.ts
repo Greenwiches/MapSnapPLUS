@@ -521,11 +521,24 @@ async function planTransitOptions(
     const steps: RouteStep[] = [];
     const lineNames: string[] = [];
 
+    const hasAnyBus = (tr.segments ?? []).some((s) => Boolean(s.bus?.buslines?.[0]));
+
     for (const seg of tr.segments ?? []) {
       if (seg.walking?.steps?.length) {
         const w = normalizeSteps(seg.walking.steps);
         appendCoords(coords, w.coords);
-        steps.push(...w.steps);
+        // 公交导航仅保留大步：仅当长距离步行 (>400m) 或纯步行方案时合并为单条摘要
+        const segWalkDist = Number(seg.walking.distance ?? 0) || w.steps.reduce((s, st) => s + st.distanceM, 0);
+        const segWalkDur = Number(seg.walking.duration ?? 0) || w.steps.reduce((s, st) => s + st.durationS, 0);
+        if (!hasAnyBus || segWalkDist > 400) {
+          steps.push({
+            instruction: `步行约 ${Math.round(segWalkDist)} 米`,
+            road: '',
+            distanceM: segWalkDist,
+            durationS: segWalkDur,
+            endCoordWgs84: w.coords[w.coords.length - 1],
+          });
+        }
       }
       const line = seg.bus?.buslines?.[0];
       if (line) {

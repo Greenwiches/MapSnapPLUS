@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
 
 interface DraggableSheetProps {
   collapsed: boolean;
@@ -125,18 +125,8 @@ export function DraggableSheet({
           onPointerCancel={handlePointerEnd}
           className="bg-[#f6f2e9] border-b border-[#1c2420]/8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
         >
-          <div className="flex items-center justify-center pt-2 pb-1 relative">
-            <span className="w-10 h-1 rounded-full bg-[#1c2420]/20" />
-            <button
-              type="button"
-              onClick={() => onCollapsedChange(true)}
-              title="下拉收起以查看地图"
-              aria-label="收起卡片"
-              className="atlas-press absolute right-3 top-1.5 text-[10px] text-[#5f6862] hover:text-[#1c2420] inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full hover:bg-[#eae3d2]"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-              <span>收起</span>
-            </button>
+          <div className="flex items-center justify-center pt-2 pb-1">
+            <span className="w-10 h-1 rounded-full bg-[#1c2420]/22" />
           </div>
           <div className="px-5 pt-0.5 pb-2.5">{header}</div>
         </div>

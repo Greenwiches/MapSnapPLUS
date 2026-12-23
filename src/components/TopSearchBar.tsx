@@ -3,30 +3,18 @@ import {
   Check,
   Cloud,
   CloudOff,
-  History,
   Loader2,
   MapPin,
-  ParkingCircle,
   Search,
   Sparkles,
   Star,
-  TrainFront,
-  Trash2,
-  Utensils,
   X,
 } from 'lucide-react';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
 import { findMatchingSavedPoi } from '../geo/poiMatch';
-import { fetchAmapInputTips, searchAmapAround, searchAmapPoi } from '../services/amap';
+import { fetchAmapInputTips, searchAmapPoi } from '../services/amap';
 import { useAppStore } from '../store/useAppStore';
 import type { InputTipCandidate, SearchPoiCandidate } from '../types/models';
-
-const QUICK_CATEGORIES = [
-  { keyword: '美食', label: '美食', Icon: Utensils },
-  { keyword: '停车场', label: '停车场', Icon: ParkingCircle },
-  { keyword: '地铁站', label: '地铁站', Icon: TrainFront },
-  { keyword: '卫生间', label: '卫生间', Icon: MapPin },
-];
 
 export function TopSearchBar() {
   const [query, setQuery] = useState('');
@@ -34,24 +22,36 @@ export function TopSearchBar() {
   const [results, setResults] = useState<SearchPoiCandidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openDropdown, setOpenDropdown] = useState(false);
   const tipTimerRef = useRef<number | null>(null);
   const tipReqSeqRef = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const settings = useAppStore((s) => s.settings);
   const isOnline = useAppStore((s) => s.isOnline);
   const pois = useAppStore((s) => s.pois);
   const mapCenterWgs84 = useAppStore((s) => s.mapCenterWgs84);
-  const gpsPosition = useAppStore((s) => s.gpsPosition);
+  const openDropdown = useAppStore((s) => s.searchDropdownOpen);
+  const setOpenDropdown = useAppStore((s) => s.setSearchDropdownOpen);
 
   const setNetworkMode = useAppStore((s) => s.setNetworkMode);
   const addSearchHistory = useAppStore((s) => s.addSearchHistory);
-  const clearSearchHistory = useAppStore((s) => s.clearSearchHistory);
   const addPoiFromCandidate = useAppStore((s) => s.addPoiFromCandidate);
   const setPreviewCandidate = useAppStore((s) => s.setPreviewCandidate);
   const setSelectedPoiId = useAppStore((s) => s.setSelectedPoiId);
   const flyTo = useAppStore((s) => s.flyTo);
   const openTab = useAppStore((s) => s.openTab);
+
+  // 点击搜索框外部任意位置立即收起下拉
+  useEffect(() => {
+    if (!openDropdown) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpenDropdown(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    return () => document.removeEventListener('pointerdown', handleOutside, true);
+  }, [openDropdown, setOpenDropdown]);
 
   const localMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -63,7 +63,6 @@ export function TopSearchBar() {
       .slice(0, 6);
   }, [query, pois]);
 
-  // 若在线搜索结果已匹配到某个本地收藏 POI，从顶部“已收藏”栏去重隐藏，杜绝出现两条同名结果
   const onlineMatchedSavedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const r of results) {
@@ -129,31 +128,6 @@ export function TopSearchBar() {
     }
   };
 
-  const runAroundSearch = async (keyword: string) => {
-    setQuery(keyword);
-    setOpenDropdown(true);
-    setTips([]);
-    if (settings.networkMode === 'offline') {
-      setError('仅离线模式无法搜索周边，请切换至“自动”');
-      return;
-    }
-    setSearching(true);
-    setError(null);
-    const center = gpsPosition
-      ? { lon: gpsPosition.lonWgs84, lat: gpsPosition.latWgs84 }
-      : mapCenterWgs84;
-    try {
-      const list = await searchAmapAround(center, keyword, settings.amapWebKey);
-      setResults(list);
-      if (list.length === 0) setError(`周边 2 km 内未找到「${keyword}」`);
-    } catch (err) {
-      setResults([]);
-      setError(err instanceof Error ? err.message : '周边搜索失败');
-    } finally {
-      setSearching(false);
-    }
-  };
-
   const handleToggleMode = () => {
     void setNetworkMode(settings.networkMode === 'offline' ? 'auto' : 'offline');
   };
@@ -185,9 +159,11 @@ export function TopSearchBar() {
   };
 
   const isOfflineMode = settings.networkMode === 'offline';
+  const hasDropdownContent =
+    dedupedLocalMatches.length > 0 || tips.length > 0 || results.length > 0 || Boolean(error);
 
   return (
-    <div className="relative z-30 w-full">
+    <div ref={containerRef} className="relative z-30 w-full">
       <div className="flex items-center gap-2">
         <form
           onSubmit={(e) => {
@@ -201,10 +177,20 @@ export function TopSearchBar() {
             type="text"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
-              setOpenDropdown(true);
+              const v = e.target.value;
+              setQuery(v);
+              setOpenDropdown(Boolean(v.trim()));
+              if (!v.trim()) {
+                setResults([]);
+                setTips([]);
+                setError(null);
+              }
             }}
-            onFocus={() => setOpenDropdown(true)}
+            onFocus={() => {
+              if (query.trim() || hasDropdownContent) {
+                setOpenDropdown(true);
+              }
+            }}
             placeholder={isOfflineMode ? '离线搜索已收藏地点…' : '搜索地点、美食或已收藏'}
             className="flex-1 bg-transparent text-[13.5px] text-[#1c2420] placeholder:text-[#7c837c] outline-none min-w-0"
           />
@@ -217,7 +203,7 @@ export function TopSearchBar() {
                 setResults([]);
                 setTips([]);
                 setError(null);
-                setPreviewCandidate(null);
+                setOpenDropdown(false);
               }}
               className="atlas-press p-1 rounded-full text-[#7c837c] hover:text-[#1c2420]"
               aria-label="清空搜索"
@@ -261,74 +247,12 @@ export function TopSearchBar() {
         </button>
       </div>
 
-      {openDropdown && (
+      {openDropdown && hasDropdownContent && (
         <div className="mt-2.5 atlas-surface rounded-[24px] max-h-[62vh] overflow-y-auto thin-scroll">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-[#1c2420]/8">
-            <span className="text-[11px] font-medium text-[#5f6862]">
-              {query.trim() ? '搜索结果' : '周边快捷搜索与历史'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setOpenDropdown(false)}
-              className="text-[#5f6862] hover:text-[#1c2420] text-[11px] font-medium"
-            >
-              收起
-            </button>
-          </div>
-
-          {!query.trim() && (
-            <div className="p-3.5 space-y-3.5">
-              <div className="grid grid-cols-4 gap-2">
-                {QUICK_CATEGORIES.map(({ keyword, label, Icon }) => (
-                  <button
-                    key={keyword}
-                    type="button"
-                    onClick={() => void runAroundSearch(keyword)}
-                    className="atlas-press flex flex-col items-center gap-1 py-2.5 rounded-2xl bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] text-[11px] font-semibold"
-                  >
-                    <Icon className="w-4 h-4 text-[#1e5641]" />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
-
-              {settings.searchHistory.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-[#5f6862] flex items-center gap-1">
-                      <History className="w-3 h-3" />
-                      搜索历史
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void clearSearchHistory()}
-                      className="text-[10px] text-[#5f6862] hover:text-[#d95d39] inline-flex items-center gap-0.5"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      清空
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {settings.searchHistory.map((h) => (
-                      <button
-                        key={h}
-                        type="button"
-                        onClick={() => void runSearch(h)}
-                        className="atlas-press px-3 py-1 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-xs text-[#1c2420]"
-                      >
-                        {h}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {dedupedLocalMatches.length > 0 && (
             <div className="border-b border-[#1c2420]/8">
               <div className="px-4 py-1.5 bg-[#1e5641]/10 text-[10.5px] font-semibold text-[#1e5641]">
-                已收藏地点（离线可用 · {dedupedLocalMatches.length}）
+                已收藏（{dedupedLocalMatches.length}）
               </div>
               {dedupedLocalMatches.map((p) => (
                 <button
@@ -346,7 +270,6 @@ export function TopSearchBar() {
                       {p.address || p.category}
                     </div>
                   </div>
-                  <span className="text-[10.5px] text-[#1e5641] font-semibold shrink-0">查看</span>
                 </button>
               ))}
             </div>
@@ -354,9 +277,6 @@ export function TopSearchBar() {
 
           {tips.length > 0 && results.length === 0 && (
             <div className="border-b border-[#1c2420]/8">
-              <div className="px-4 py-1 bg-[#eae3d2]/60 text-[10.5px] font-medium text-[#5f6862]">
-                输入联想
-              </div>
               {tips.map((t) => {
                 const candidate: SearchPoiCandidate | null =
                   t.location && t.rawGcj02

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Eye, FolderOpen, HelpCircle, KeyRound, Loader2, LocateFixed, RefreshCw, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Eye, FolderOpen, HelpCircle, KeyRound, Layers, Loader2, LocateFixed, RefreshCw, ShieldCheck, Sparkles, Trash2, UserRound } from 'lucide-react';
 import { APP_VERSION, GITHUB_RELEASES_URL } from '../config/version';
 import { formatBytes } from '../geo/tileMath';
 import { testAmapKey } from '../services/amap';
@@ -32,6 +32,7 @@ export default function SettingsPanel() {
   const [customSubPath, setCustomSubPath] = useState(settings.customStoragePath);
   const [testingAmap, setTestingAmap] = useState(false);
   const [testingTdt, setTestingTdt] = useState(false);
+  const [showTips, setShowTips] = useState(false);
   const [storageInfo, setStorageInfo] = useState<{
     permanentTileCount: number;
     permanentTileBytes: number;
@@ -416,8 +417,75 @@ export default function SettingsPanel() {
         </a>
       </section>
 
+      {/* 本人位置图标颜色 & 图层注记叠加开关 */}
+      <section className="space-y-3 rounded-[22px] bg-[#eae3d2]/85 p-3.5">
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#1c2420]">
+            <UserRound className="w-4 h-4 text-[#1a73e8]" />
+            <span>本人位置图标颜色</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            {[
+              { hex: '#1a73e8', label: '钴蓝' },
+              { hex: '#d95d39', label: '朱砂' },
+              { hex: '#1e5641', label: '松绿' },
+              { hex: '#7c3aed', label: '紫罗兰' },
+              { hex: '#d97706', label: '琥珀' },
+              { hex: '#db2777', label: '玫红' },
+            ].map((c) => {
+              const active = (settings.userMarkerColor ?? '#1a73e8') === c.hex;
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  onClick={() => void updateSettings({ userMarkerColor: c.hex })}
+                  title={c.label}
+                  className={`atlas-press w-9 h-9 rounded-full flex items-center justify-center border-2 transition ${
+                    active ? 'border-[#1c2420] scale-110 shadow-md' : 'border-white/90'
+                  }`}
+                  style={{ backgroundColor: c.hex }}
+                >
+                  <UserRound className="w-4 h-4 text-white" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <label className="pt-2.5 border-t border-[#1c2420]/10 flex items-center justify-between gap-3 cursor-pointer">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-[#1c2420]">
+            <Layers className="w-4 h-4 text-[#1e5641]" />
+            在图层面板显示「注记叠加层」
+          </span>
+          <input
+            type="checkbox"
+            checked={Boolean(settings.showOverlayLabelsInLayerPanel)}
+            onChange={(e) =>
+              void updateSettings({ showOverlayLabelsInLayerPanel: e.target.checked })
+            }
+            className="w-4 h-4 accent-[#1a73e8]"
+          />
+        </label>
+      </section>
+
       {/* 体验与引导 */}
       <section className="space-y-2 pt-4 border-t border-[#1c2420]/10">
+        <button
+          type="button"
+          onClick={() => setShowTips((v) => !v)}
+          className="atlas-press w-full py-2 px-3 rounded-2xl bg-[#eae3d2]/75 text-xs font-semibold text-[#1c2420] flex items-center justify-between"
+        >
+          <span>实用技巧</span>
+          <span className="text-[11px] text-[#5f6862]">{showTips ? '收起' : '展开'}</span>
+        </button>
+        {showTips && (
+          <ul className="rounded-2xl bg-[#eae3d2]/60 px-3.5 py-2.5 space-y-1.5 text-[11px] text-[#5f6862] leading-relaxed list-disc list-inside">
+            <li>点击路线中的任意步骤，地图会自动飞往对应路口或车站</li>
+            <li>行程卡片按住拖动（或拖左侧把手）可丝滑调整站点顺序</li>
+            <li>手动配准手绘地图或遥感影像时，支持单指拖动、双指捏合缩放与旋转</li>
+            <li>点击地图空白区域或右侧「全貌」按钮，会自动将当前卡片收起成小尾巴</li>
+          </ul>
+        )}
         <div className="flex gap-2">
           <button
             type="button"
