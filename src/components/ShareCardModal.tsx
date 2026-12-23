@@ -207,7 +207,7 @@ export default function ShareCardModal() {
         ctx.textAlign = 'right';
         ctx.fillText(
           stop
-            ? `${stop.arriveTime} 抵达 · 停留 ${stop.stayMinutes}m${p.visited ? ' · 已踏勘' : ''}`
+            ? `${stop.arriveTime} 抵达 · 停留 ${stop.stayMinutes}m${p.visited ? ' · 已打卡' : ''}`
             : '',
           W - 38,
           y
@@ -268,7 +268,7 @@ export default function ShareCardModal() {
           {imgUrl ? (
             <img src={imgUrl} alt="行程分享卡片预览" className="w-full rounded-2xl shadow-md" />
           ) : (
-            <p className="text-xs text-[#5f6862] py-8">正在绘制图志卡片...</p>
+            <p className="text-xs text-[#5f6862] py-8">正在生成分享卡片...</p>
           )}
         </div>
 

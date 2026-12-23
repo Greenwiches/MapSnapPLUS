@@ -7,7 +7,10 @@ import {
   Circle,
   Clock,
   Copy,
+  DoorOpen,
+  Loader2,
   MapPin,
+  Maximize2,
   Navigation,
   Phone,
   Star,
@@ -18,9 +21,13 @@ import { formatCoord } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
 import { getPhotoBlob } from '../storage/blobAdapter';
 import { useAppStore } from '../store/useAppStore';
+import { activeMapControllerRef } from './MapCanvas';
 
 export function PoiDetailSheet() {
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
+  const previewCandidate = useAppStore((s) => s.previewCandidate);
+  const activePoiEnrichment = useAppStore((s) => s.activePoiEnrichment);
+  const loadingPoiEnrichment = useAppStore((s) => s.loadingPoiEnrichment);
   const pois = useAppStore((s) => s.pois);
   const trips = useAppStore((s) => s.trips);
   const settings = useAppStore((s) => s.settings);
@@ -28,6 +35,9 @@ export function PoiDetailSheet() {
   const navigationSession = useAppStore((s) => s.navigationSession);
 
   const setSelectedPoiId = useAppStore((s) => s.setSelectedPoiId);
+  const setPreviewCandidate = useAppStore((s) => s.setPreviewCandidate);
+  const addPoiFromCandidate = useAppStore((s) => s.addPoiFromCandidate);
+  const selectRelatedGate = useAppStore((s) => s.selectRelatedGate);
   const togglePoiVisited = useAppStore((s) => s.togglePoiVisited);
   const updatePoi = useAppStore((s) => s.updatePoi);
   const deletePoiWithUndo = useAppStore((s) => s.deletePoiWithUndo);
@@ -36,7 +46,9 @@ export function PoiDetailSheet() {
   const openSingleRoutePreview = useAppStore((s) => s.openSingleRoutePreview);
   const showToast = useAppStore((s) => s.showToast);
 
-  const poi = pois.find((p) => p.id === selectedPoiId);
+  const poi = selectedPoiId ? pois.find((p) => p.id === selectedPoiId) : undefined;
+  const candidate = !poi ? previewCandidate : null;
+
   const [noteDraft, setNoteDraft] = useState('');
   const [photoUrls, setPhotoUrls] = useState<Array<{ ref: string; url: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -71,23 +83,39 @@ export function PoiDetailSheet() {
     };
   }, [poi?.id, poi?.photoRefs.join(','), settings]);
 
-  if (!poi || navigationSession) return null;
+  if ((!poi && !candidate) || navigationSession) return null;
+
+  const activeName = poi ? poi.name : candidate!.name;
+  const activeAddress = poi
+    ? poi.address || poi.category || '无详细地址'
+    : candidate!.address || candidate!.category || '无详细地址';
+  const activeLon = poi ? poi.lonWgs84 : candidate!.lonWgs84;
+  const activeLat = poi ? poi.latWgs84 : candidate!.latWgs84;
+  const activeRating = poi ? poi.rating : candidate!.rating;
+  const activeHours = poi ? poi.businessHours : candidate!.businessHours;
+  const activeTel = poi ? poi.tel : candidate!.tel;
+  const activeRemotePhotos = poi ? poi.remotePhotos : candidate!.remotePhotos;
 
   const distFromGps = gpsPosition
     ? haversineDistanceM(
         { lon: gpsPosition.lonWgs84, lat: gpsPosition.latWgs84 },
-        { lon: poi.lonWgs84, lat: poi.latWgs84 }
+        { lon: activeLon, lat: activeLat }
       )
     : null;
 
+  const handleClose = () => {
+    setSelectedPoiId(null);
+    setPreviewCandidate(null);
+  };
+
   const handleSaveNote = async () => {
-    if (noteDraft === poi.note) return;
+    if (!poi || noteDraft === poi.note) return;
     await updatePoi(poi.id, { note: noteDraft });
-    showToast('笔记已归档', 'success');
+    showToast('备注已保存', 'success');
   };
 
   const handleCopyCoord = async () => {
-    const txt = formatCoord(poi.lonWgs84, poi.latWgs84, 6);
+    const txt = formatCoord(activeLon, activeLat, 6);
     try {
       await navigator.clipboard.writeText(txt);
       showToast(`已复制 WGS-84：${txt}`, 'success');
@@ -97,6 +125,7 @@ export function PoiDetailSheet() {
   };
 
   const handleAddPhoto = async () => {
+    if (!poi) return;
     if (Capacitor.isNativePlatform()) {
       try {
         const photo = await CapCamera.getPhoto({
@@ -122,6 +151,7 @@ export function PoiDetailSheet() {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!poi) return;
     const file = e.target.files?.[0];
     if (!file) return;
     const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
@@ -129,36 +159,45 @@ export function PoiDetailSheet() {
     e.target.value = '';
   };
 
+  const gates = activePoiEnrichment?.gates ?? [];
+  const aoi = activePoiEnrichment?.aoi;
+
   return (
-    <div className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[432px] max-h-[calc(100dvh-100px)] flex flex-col atlas-surface rounded-[28px] overflow-hidden safe-bottom">
+    <div className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[444px] max-h-[calc(100dvh-100px)] flex flex-col atlas-surface rounded-[28px] overflow-hidden safe-bottom">
       <div className="px-5 pt-4 pb-3 border-b border-[#1c2420]/8 bg-[#f6f2e9] flex items-start justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] ${
-                poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
-              }`}
-            >
-              {poi.visited ? '已踏勘' : `第 ${poi.orderIndex + 1} 站`}
-            </span>
+            {poi ? (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] ${
+                  poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
+                }`}
+              >
+                {poi.visited ? '已打卡' : `第 ${poi.orderIndex + 1} 站`}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] bg-[#1e5641]">
+                搜索结果 · 未收藏
+              </span>
+            )}
             <h3 className="text-[17px] font-bold font-editorial text-[#1c2420] truncate">
-              {poi.name}
+              {activeName}
             </h3>
-            {poi.rating && (
+            {activeRating && (
               <span className="inline-flex items-center gap-0.5 text-[10px] font-instrument font-bold text-[#b88028] bg-[#b88028]/14 px-2 py-0.5 rounded-full">
                 <Star className="w-2.5 h-2.5 fill-[#b88028]" />
-                {poi.rating}
+                {activeRating}
               </span>
             )}
           </div>
           <p className="text-[11.5px] text-[#5f6862] mt-1 flex items-center gap-1 truncate">
             <MapPin className="w-3.5 h-3.5 shrink-0 text-[#b88028]" />
-            <span>{poi.address || poi.category || '无详细地址'}</span>
+            <span>{activeAddress}</span>
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setSelectedPoiId(null)}
+          onClick={handleClose}
           aria-label="关闭详情"
           className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
         >
@@ -168,56 +207,85 @@ export function PoiDetailSheet() {
 
       <div className="p-4 space-y-3.5 flex-1 min-h-0 overflow-y-auto thin-scroll bg-[#f6f2e9] text-[#1c2420]">
         {/* 主操作栏 */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              void openSingleRoutePreview({
-                id: poi.id,
-                name: poi.name,
-                coord: { lon: poi.lonWgs84, lat: poi.latWgs84 },
-              })
-            }
-            className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold"
-          >
-            <Navigation className="w-4 h-4" />
-            <span>规划前往</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void togglePoiVisited(poi.id)}
-            className={`atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl text-xs font-semibold ${
-              poi.visited
-                ? 'bg-[#2a7b5c]/16 text-[#1e5641] hover:bg-[#2a7b5c]/24'
-                : 'bg-[#d95d39] text-[#f6f2e9] hover:bg-[#be4b2a]'
-            }`}
-          >
-            {poi.visited ? (
-              <CheckCircle2 className="w-4 h-4" />
-            ) : (
-              <Circle className="w-4 h-4" />
-            )}
-            <span>{poi.visited ? '已盖章踏勘' : '盖章打卡'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void deletePoiWithUndo(poi.id)}
-            className="atlas-press w-10 h-10 rounded-2xl bg-[#eae3d2] hover:bg-[#e8d5d0] text-[#5f6862] hover:text-[#b43c2a] flex items-center justify-center shrink-0"
-            title="移除此图钉（4秒可撤销）"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
+        {poi ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                void openSingleRoutePreview({
+                  id: poi.id,
+                  name: poi.name,
+                  coord: { lon: poi.lonWgs84, lat: poi.latWgs84 },
+                })
+              }
+              className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold"
+            >
+              <Navigation className="w-4 h-4" />
+              <span>到这去</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void togglePoiVisited(poi.id)}
+              className={`atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl text-xs font-semibold ${
+                poi.visited
+                  ? 'bg-[#2a7b5c]/16 text-[#1e5641] hover:bg-[#2a7b5c]/24'
+                  : 'bg-[#d95d39] text-[#f6f2e9] hover:bg-[#be4b2a]'
+              }`}
+            >
+              {poi.visited ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <Circle className="w-4 h-4" />
+              )}
+              <span>{poi.visited ? '已打卡' : '标记已到'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void deletePoiWithUndo(poi.id)}
+              className="atlas-press w-10 h-10 rounded-2xl bg-[#eae3d2] hover:bg-[#e8d5d0] text-[#5f6862] hover:text-[#b43c2a] flex items-center justify-center shrink-0"
+              title="删除此地点（4秒内可撤销）"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => candidate && void addPoiFromCandidate(candidate)}
+              className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-bold shadow-sm"
+            >
+              <Star className="w-4 h-4 fill-[#f6f2e9]" />
+              <span>收藏到地图</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                candidate &&
+                void openSingleRoutePreview({
+                  id: candidate.id,
+                  name: candidate.name,
+                  coord: { lon: candidate.lonWgs84, lat: candidate.latWgs84 },
+                })
+              }
+              className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold"
+            >
+              <Navigation className="w-4 h-4" />
+              <span>到这去</span>
+            </button>
+          </div>
+        )}
 
-        {/* 仪器坐标信息块 */}
+        {/* 坐标信息块 */}
         <div className="rounded-2xl bg-[#eae3d2] px-3.5 py-2.5 space-y-1.5 text-[11px] text-[#1c2420]">
           <div className="flex items-center justify-between gap-2">
             <span className="font-instrument">
-              WGS-84 · {formatCoord(poi.lonWgs84, poi.latWgs84, 5)}
+              WGS-84 · {formatCoord(activeLon, activeLat, 5)}
             </span>
             <div className="flex items-center gap-2 shrink-0">
               {distFromGps !== null && (
                 <span className="font-instrument font-semibold text-[#1e5641]">
+                  {gpsPosition?.isCached ? '距上次 ' : '距当前 '}
                   {formatDistance(distFromGps)}
                 </span>
               )}
@@ -231,137 +299,218 @@ export function PoiDetailSheet() {
               </button>
             </div>
           </div>
-          {poi.businessHours && (
+          {activeHours && (
             <div className="flex items-center gap-1.5 text-[#5f6862]">
               <Clock className="w-3 h-3 shrink-0" />
-              <span>营业：{poi.businessHours}</span>
+              <span>营业时间：{activeHours}</span>
             </div>
           )}
-          {poi.tel && (
+          {activeTel && (
             <div className="flex items-center gap-1.5 text-[#5f6862]">
               <Phone className="w-3 h-3 shrink-0" />
               <a
-                href={`tel:${poi.tel.split('/')[0].trim()}`}
+                href={`tel:${activeTel.split('/')[0].trim()}`}
                 className="text-[#1e5641] hover:underline font-instrument"
               >
-                {poi.tel}
+                {activeTel}
               </a>
             </div>
           )}
         </div>
 
-        {poi.remotePhotos && poi.remotePhotos.length > 0 && (
+        {/* AOI 区域边界提示与查看全貌 */}
+        {aoi && (
+          <div className="rounded-2xl bg-[#1e5641]/10 border border-[#1e5641]/20 px-3.5 py-2 flex items-center justify-between gap-2">
+            <div className="text-[11px] text-[#1e5641] min-w-0 truncate">
+              已在地图高亮 <b>{aoi.name}</b> 区域边界（AOI）
+            </div>
+            <button
+              type="button"
+              onClick={() => activeMapControllerRef.current?.fitToAoi(aoi)}
+              className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[10.5px] font-semibold"
+            >
+              <Maximize2 className="w-3 h-3" />
+              查看全貌
+            </button>
+          </div>
+        )}
+
+        {/* 关联其他门 / 出入口 */}
+        {(loadingPoiEnrichment || gates.length > 0) && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[#5f6862]">
+              <span className="inline-flex items-center gap-1">
+                <DoorOpen className="w-3.5 h-3.5 text-[#b88028]" />
+                {activePoiEnrichment?.subjectName
+                  ? `${activePoiEnrichment.subjectName} · 其他出入口/门`
+                  : '周边关联出入口'}
+                {gates.length > 0 ? ` (${gates.length})` : ''}
+              </span>
+              {loadingPoiEnrichment && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1e5641]" />
+              )}
+            </div>
+            {gates.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto thin-scroll pb-0.5">
+                {gates.map((gate) => {
+                  const gDist = haversineDistanceM(
+                    { lon: activeLon, lat: activeLat },
+                    { lon: gate.lonWgs84, lat: gate.latWgs84 }
+                  );
+                  return (
+                    <div
+                      key={gate.id}
+                      className="shrink-0 flex items-center gap-1 bg-[#eae3d2] hover:bg-[#e0d7c3] rounded-full pl-2.5 pr-1 py-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => selectRelatedGate(gate)}
+                        className="text-[11px] font-semibold text-[#1c2420] whitespace-nowrap"
+                      >
+                        {gate.shortLabel}{' '}
+                        <span className="font-instrument text-[10px] text-[#5f6862]">
+                          {formatDistance(gDist)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openSingleRoutePreview({
+                            id: gate.id,
+                            name: gate.name,
+                            coord: { lon: gate.lonWgs84, lat: gate.latWgs84 },
+                          })
+                        }
+                        title={`导航到 ${gate.name}`}
+                        className="atlas-press w-6 h-6 rounded-full bg-[#1e5641] text-[#f6f2e9] flex items-center justify-center"
+                      >
+                        <Navigation className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeRemotePhotos && activeRemotePhotos.length > 0 && (
           <div className="flex gap-2 overflow-x-auto thin-scroll pb-0.5">
-            {poi.remotePhotos.map((url, idx) => (
+            {activeRemotePhotos.map((url, idx) => (
               <img
                 key={idx}
                 src={url}
-                alt={poi.name}
+                alt={activeName}
                 className="w-24 h-16 object-cover rounded-2xl shrink-0 bg-[#eae3d2]"
               />
             ))}
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2 text-[11px]">
-          <label className="space-y-1">
-            <span className="text-[#5f6862] font-medium">所属图志</span>
-            <select
-              value={poi.tripId}
-              onChange={(e) => void updatePoi(poi.id, { tripId: e.target.value })}
-              className="w-full text-[11px] text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
-            >
-              {trips.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="text-[#5f6862] font-medium">停留(分)</span>
-            <input
-              type="number"
-              min={0}
-              max={600}
-              step={15}
-              value={poi.stayMinutes ?? 60}
-              onChange={(e) =>
-                void updatePoi(poi.id, { stayMinutes: Number(e.target.value) || 0 })
-              }
-              className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2.5 py-1.5 outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[#5f6862] font-medium">闭馆时间</span>
-            <input
-              type="time"
-              value={poi.closeTime ?? ''}
-              onChange={(e) =>
-                void updatePoi(poi.id, { closeTime: e.target.value || undefined })
-              }
-              className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
-            />
-          </label>
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-[11px] font-medium text-[#5f6862]">
-            踏勘手记（导出 ArcGIS 时写入属性表）
-          </label>
-          <textarea
-            rows={2}
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            onBlur={() => void handleSaveNote()}
-            placeholder="记下光影机位、开放时间或现场见闻…"
-            className="w-full text-xs text-[#1c2420] placeholder:text-[#7c837c] bg-[#eae3d2] rounded-2xl p-3 outline-none focus:ring-2 focus:ring-[#1e5641]/30 resize-none"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[#5f6862]">
-              现场留影 ({poi.photoRefs.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleAddPhoto()}
-              className="atlas-press inline-flex items-center gap-1 text-[11px] font-semibold text-[#1e5641] bg-[#1e5641]/12 hover:bg-[#1e5641]/18 px-3 py-1 rounded-full"
-            >
-              <Camera className="w-3.5 h-3.5" />
-              拍摄/添加
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={(e) => void handleFileChange(e)}
-              className="hidden"
-            />
-          </div>
-          {photoUrls.length > 0 && (
-            <div className="grid grid-cols-3 gap-2">
-              {photoUrls.map((item) => (
-                <div
-                  key={item.ref}
-                  className="relative rounded-2xl overflow-hidden aspect-square bg-[#eae3d2]"
+        {/* 以下编辑项仅对已收藏 POI 展示 */}
+        {poi && (
+          <>
+            <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <label className="space-y-1">
+                <span className="text-[#5f6862] font-medium">所属行程</span>
+                <select
+                  value={poi.tripId}
+                  onChange={(e) => void updatePoi(poi.id, { tripId: e.target.value })}
+                  className="w-full text-[11px] text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
                 >
-                  <img src={item.url} alt="现场留影" className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => void removePoiPhoto(poi.id, item.ref)}
-                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#1c2420]/70 text-[#f6f2e9] flex items-center justify-center"
-                    title="移除照片"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
+                  {trips.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#5f6862] font-medium">停留(分钟)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  step={15}
+                  value={poi.stayMinutes ?? 60}
+                  onChange={(e) =>
+                    void updatePoi(poi.id, { stayMinutes: Number(e.target.value) || 0 })
+                  }
+                  className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2.5 py-1.5 outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#5f6862] font-medium">闭馆时间</span>
+                <input
+                  type="time"
+                  value={poi.closeTime ?? ''}
+                  onChange={(e) =>
+                    void updatePoi(poi.id, { closeTime: e.target.value || undefined })
+                  }
+                  className="w-full text-[11px] font-instrument text-[#1c2420] bg-[#eae3d2] rounded-xl px-2 py-1.5 outline-none"
+                />
+              </label>
             </div>
-          )}
-        </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-[#5f6862]">
+                备注（导出 ArcGIS 时写入属性表）
+              </label>
+              <textarea
+                rows={2}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onBlur={() => void handleSaveNote()}
+                placeholder="记录开放时间、机位或现场笔记…"
+                className="w-full text-xs text-[#1c2420] placeholder:text-[#7c837c] bg-[#eae3d2] rounded-2xl p-3 outline-none focus:ring-2 focus:ring-[#1e5641]/30 resize-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[#5f6862]">
+                  现场照片 ({poi.photoRefs.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleAddPhoto()}
+                  className="atlas-press inline-flex items-center gap-1 text-[11px] font-semibold text-[#1e5641] bg-[#1e5641]/12 hover:bg-[#1e5641]/18 px-3 py-1 rounded-full"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  拍照/添加
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => void handleFileChange(e)}
+                  className="hidden"
+                />
+              </div>
+              {photoUrls.length > 0 && (
+                <div className="grid grid-cols-3 gap-2">
+                  {photoUrls.map((item) => (
+                    <div
+                      key={item.ref}
+                      className="relative rounded-2xl overflow-hidden aspect-square bg-[#eae3d2]"
+                    >
+                      <img src={item.url} alt="现场照片" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => void removePoiPhoto(poi.id, item.ref)}
+                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#1c2420]/70 text-[#f6f2e9] flex items-center justify-center"
+                        title="删除照片"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

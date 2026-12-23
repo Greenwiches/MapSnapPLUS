@@ -31,11 +31,11 @@ const SettingsPanel = lazy(() => import('./components/SettingsPanel'));
 const ShareCardModal = lazy(() => import('./components/ShareCardModal'));
 
 const TABS: Array<{ id: ActiveTab; label: string; eyebrow: string; Icon: typeof Compass }> = [
-  { id: 'trip', label: '图志', eyebrow: 'FIELD LOG', Icon: Compass },
-  { id: 'layers', label: '图层', eyebrow: 'MAP SHEETS', Icon: Layers },
-  { id: 'offline', label: '离线', eyebrow: 'ARCHIVE', Icon: Download },
-  { id: 'export', label: '导览', eyebrow: 'IO & BACKUP', Icon: FileOutput },
-  { id: 'settings', label: '设置', eyebrow: 'INSTRUMENTS', Icon: Settings },
+  { id: 'trip', label: '行程', eyebrow: 'TRIP PLAN', Icon: Compass },
+  { id: 'layers', label: '图层', eyebrow: 'MAP LAYERS', Icon: Layers },
+  { id: 'offline', label: '离线', eyebrow: 'OFFLINE MAPS', Icon: Download },
+  { id: 'export', label: '导出', eyebrow: 'EXPORT & BACKUP', Icon: FileOutput },
+  { id: 'settings', label: '设置', eyebrow: 'SETTINGS', Icon: Settings },
 ];
 
 export function App() {
@@ -53,6 +53,10 @@ export function App() {
   const navigationSession = useAppStore((s) => s.navigationSession);
   const singleRoutePreview = useAppStore((s) => s.singleRoutePreview);
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
+  const previewCandidate = useAppStore((s) => s.previewCandidate);
+  const pickRoutePointMode = useAppStore((s) => s.pickRoutePointMode);
+  const setPickRoutePointMode = useAppStore((s) => s.setPickRoutePointMode);
+  const requestLocationQuietly = useAppStore((s) => s.requestLocationQuietly);
   const shareModalOpen = useAppStore((s) => s.shareModalOpen);
 
   const pois = useAppStore((s) => s.pois);
@@ -63,6 +67,13 @@ export function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // 引导完成后主动发起一次位置权限请求并保存最近位置
+  useEffect(() => {
+    if (initialized && settings.onboardingCompleted) {
+      void requestLocationQuietly();
+    }
+  }, [initialized, settings.onboardingCompleted, requestLocationQuietly]);
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
@@ -98,7 +109,7 @@ export function App() {
       case 'export':
         return (
           <Suspense
-            fallback={<div className="p-5 text-xs text-[#5f6862]">展开归档卷宗...</div>}
+            fallback={<div className="p-5 text-xs text-[#5f6862]">加载导入导出...</div>}
           >
             <ExportPanel />
           </Suspense>
@@ -106,7 +117,7 @@ export function App() {
       case 'settings':
         return (
           <Suspense
-            fallback={<div className="p-5 text-xs text-[#5f6862]">校准仪器配置...</div>}
+            fallback={<div className="p-5 text-xs text-[#5f6862]">加载设置...</div>}
           >
             <SettingsPanel />
           </Suspense>
@@ -121,11 +132,14 @@ export function App() {
     !navigationSession &&
     !panelOpen &&
     !selectedPoiId &&
+    !previewCandidate &&
     !singleRoutePreview &&
     pois.length > 0 &&
     mapZoom < settings.poiRevealZoom - 0.5;
 
-  const hideBottomDock = Boolean(navigationSession || selectedPoiId || singleRoutePreview);
+  const hideBottomDock = Boolean(
+    navigationSession || selectedPoiId || previewCandidate || singleRoutePreview
+  );
 
   return (
     <div className="w-full h-full relative overflow-hidden bg-[#eae3d2]">
@@ -147,8 +161,19 @@ export function App() {
       {/* 框选下载模式提示胶囊 */}
       {drawBoxMode && (
         <div className="fixed top-[78px] left-1/2 -translate-x-1/2 z-30 bg-[#b88028] text-[#f6f2e9] text-xs font-semibold px-4 py-2 rounded-full shadow-lg">
-          在图上按住并拖拽，圈定要收藏的离线图幅
+          在地图上按住并拖拽，框选要永久下载的离线区域
         </div>
+      )}
+
+      {/* 路线地图选点提示胶囊 */}
+      {pickRoutePointMode && (
+        <button
+          type="button"
+          onClick={() => setPickRoutePointMode(null)}
+          className="fixed top-[78px] left-1/2 -translate-x-1/2 z-30 bg-[#1e5641] text-[#f6f2e9] text-xs font-semibold px-4 py-2 rounded-full shadow-lg"
+        >
+          点击地图选择{pickRoutePointMode === 'origin' ? '起点' : '终点'}（点击此处取消）
+        </button>
       )}
 
       {/* 右侧圆润药丸仪器控制柱 */}
@@ -156,7 +181,7 @@ export function App() {
         <MapFloatingControls />
       </div>
 
-      {/* 低缩放提示：放大浮现永久收藏点（移动端抬高以避开比例尺） */}
+      {/* 低缩放提示：放大显示已收藏地点（移动端抬高以避开比例尺） */}
       {showZoomHint && (
         <button
           type="button"
@@ -165,8 +190,8 @@ export function App() {
         >
           <Sparkles className="w-3.5 h-3.5 text-[#d95d39]" />
           <span>
-            放大至 <span className="font-instrument">Z{settings.poiRevealZoom}</span> 浮现{' '}
-            <span className="font-instrument">{pois.length}</span> 处图钉收藏
+            放大至 <span className="font-instrument">Z{settings.poiRevealZoom}</span> 显示{' '}
+            <span className="font-instrument">{pois.length}</span> 个收藏地点
           </span>
         </button>
       )}

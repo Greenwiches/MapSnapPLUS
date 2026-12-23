@@ -5,6 +5,7 @@ import type {
   CachedRoute,
   LayerConfig,
   OfflineRegion,
+  PoiEnrichmentData,
   SavedPoi,
   Trip,
 } from '../types/models';
@@ -18,6 +19,8 @@ export interface TileBlobRecord {
   ext: string;
   blob: Blob;
   sizeBytes: number;
+  /** 1 = 永久离线下载瓦片（清理浏览缓存不会删除）；0 或缺省 = 临时浏览缓存 */
+  pinned?: 0 | 1;
   updatedAt: number;
 }
 
@@ -43,6 +46,7 @@ export class MapSnapDB extends Dexie {
   tileBlobs!: Table<TileBlobRecord, string>;
   photoBlobs!: Table<PhotoBlobRecord, string>;
   kvMeta!: Table<KvMetaRecord, string>;
+  poiEnrichments!: Table<PoiEnrichmentData, string>;
 
   constructor(name = 'mapsnap-plus-db') {
     super(name);
@@ -55,6 +59,17 @@ export class MapSnapDB extends Dexie {
       tileBlobs: 'key, layerId, z, updatedAt',
       photoBlobs: 'key, poiId, createdAt',
       kvMeta: 'key',
+    });
+    this.version(2).stores({
+      trips: 'id, createdAt',
+      pois: 'id, tripId, orderIndex, visited, createdAt',
+      cachedRoutes: 'id, tripId, mode, updatedAt',
+      offlineRegions: 'id, status, createdAt',
+      layers: 'id, role, builtin',
+      tileBlobs: 'key, layerId, z, pinned, updatedAt',
+      photoBlobs: 'key, poiId, createdAt',
+      kvMeta: 'key',
+      poiEnrichments: 'cacheKey, updatedAt',
     });
   }
 }
@@ -74,6 +89,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   poiRevealZoom: 13,
   searchHistory: [],
+  locationPermissionPrompted: false,
 };
 
 /** 首次启动写入默认行程与内置图层（幂等，并同步更新内置合规字段） */
@@ -126,6 +142,13 @@ export async function loadSettingsFromDb(database: MapSnapDB = db): Promise<AppS
     ...raw,
     networkMode: normalizedMode,
     searchHistory: Array.isArray(raw.searchHistory) ? raw.searchHistory : [],
+    locationPermissionPrompted: Boolean(raw.locationPermissionPrompted),
+    lastKnownLocation:
+      raw.lastKnownLocation &&
+      typeof raw.lastKnownLocation.lonWgs84 === 'number' &&
+      typeof raw.lastKnownLocation.latWgs84 === 'number'
+        ? raw.lastKnownLocation
+        : undefined,
     poiRevealZoom:
       typeof raw.poiRevealZoom === 'number' && raw.poiRevealZoom >= 10 && raw.poiRevealZoom <= 18
         ? raw.poiRevealZoom

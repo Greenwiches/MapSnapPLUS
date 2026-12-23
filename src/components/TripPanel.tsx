@@ -45,6 +45,7 @@ export function TripPanel() {
   const [newTripName, setNewTripName] = useState('');
   const [showAddTrip, setShowAddTrip] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
+  const [useGpsStart, setUseGpsStart] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const trips = useAppStore((s) => s.trips);
@@ -101,9 +102,9 @@ export function TripPanel() {
   const handleDeleteTrip = () => {
     if (!activeTrip) return;
     openConfirm({
-      title: `移除图志「${activeTrip.name}」？`,
-      description: `将同时删除该图志下的 ${tripPois.length} 处永久图钉、留影与缓存路线，且无法撤销。`,
-      confirmLabel: '确认移除',
+      title: `删除行程「${activeTrip.name}」？`,
+      description: `将同时删除该行程下的 ${tripPois.length} 个收藏地点、照片与缓存路线，且无法撤销。`,
+      confirmLabel: '确认删除',
       danger: true,
       onConfirm: () => deleteTrip(activeTrip.id),
     });
@@ -126,7 +127,7 @@ export function TripPanel() {
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#f6f2e9]">
-      {/* 图志册页切换栏 */}
+      {/* 行程切换栏 */}
       <div className="px-4 pt-3 pb-2.5 border-b border-[#1c2420]/8 space-y-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto thin-scroll pb-0.5">
           {trips.map((t) => {
@@ -150,7 +151,7 @@ export function TripPanel() {
             type="button"
             onClick={() => setShowAddTrip((v) => !v)}
             className="atlas-press shrink-0 w-7 h-7 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
-            title="新建图志册"
+            title="新建行程"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -159,7 +160,7 @@ export function TripPanel() {
               type="button"
               onClick={() => setShareModalOpen(true)}
               className="atlas-press shrink-0 w-7 h-7 rounded-full bg-[#1e5641]/12 hover:bg-[#1e5641]/20 text-[#1e5641] flex items-center justify-center ml-auto"
-              title="生成复古行程卡片"
+              title="生成行程分享卡片"
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
@@ -169,7 +170,7 @@ export function TripPanel() {
               type="button"
               onClick={handleDeleteTrip}
               className="atlas-press shrink-0 w-7 h-7 rounded-full text-[#5f6862] hover:text-[#b43c2a] hover:bg-[#e8d5d0] flex items-center justify-center"
-              title="移除当前图志"
+              title="删除当前行程"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -182,7 +183,7 @@ export function TripPanel() {
               type="text"
               value={newTripName}
               onChange={(e) => setNewTripName(e.target.value)}
-              placeholder="输入新图志名，如：岭南水乡记"
+              placeholder="输入新行程名，如：周末广州游"
               className="flex-1 text-xs bg-[#eae3d2] text-[#1c2420] placeholder:text-[#7c837c] rounded-xl px-3 py-2 outline-none"
               autoFocus
             />
@@ -201,11 +202,11 @@ export function TripPanel() {
               共 <b className="font-instrument text-[#1c2420]">{tripPois.length}</b> 站
             </span>
             <span>
-              踏勘 <b className="font-instrument text-[#2a7b5c]">{visitedCount}</b>
+              已打卡 <b className="font-instrument text-[#2a7b5c]">{visitedCount}</b>
             </span>
             {tripPois.length >= 2 && (
               <span>
-                跨度{' '}
+                总跨度{' '}
                 <b className="font-instrument text-[#1c2420]">
                   {formatDistance(straightTotalM)}
                 </b>
@@ -231,10 +232,10 @@ export function TripPanel() {
         {tripPois.length === 0 ? (
           <div className="rounded-[24px] bg-[#eae3d2]/75 p-5 text-center space-y-3 my-2">
             <p className="text-sm font-bold font-editorial text-[#1c2420]">
-              这一页图志尚无足迹
+              当前行程还没有地点
             </p>
             <p className="text-xs text-[#5f6862] leading-relaxed">
-              寻访地点即可永久扎针收藏；放大地图至 Z13+ 自动浮现。长按地图空白处亦可手动落针。
+              搜索地点即可永久收藏，放大地图至 Z13+ 自动显示；长按地图空白处也可手动添加标点。
             </p>
             <button
               type="button"
@@ -242,7 +243,7 @@ export function TripPanel() {
               className="atlas-press inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-semibold shadow-sm"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              载入广州示例与 3 条对比路线
+              载入广州示例与 3 条演示路线
             </button>
           </div>
         ) : (
@@ -304,7 +305,7 @@ export function TripPanel() {
                   <button
                     type="button"
                     onClick={() => void togglePoiVisited(poi.id)}
-                    title={poi.visited ? '取消踏勘印记' : '盖章踏勘'}
+                    title={poi.visited ? '取消已打卡标记' : '标记为已到'}
                     className={`shrink-0 ${
                       poi.visited ? 'text-[#2a7b5c]' : 'text-[#9aa09a] hover:text-[#d95d39]'
                     }`}
@@ -401,11 +402,37 @@ export function TripPanel() {
             </span>
             <button
               type="button"
-              onClick={() => void planActiveTripRoute(Boolean(gpsPosition))}
+              onClick={() => void planActiveTripRoute(useGpsStart && Boolean(gpsPosition))}
               className="shrink-0 font-bold underline"
             >
               重算
             </button>
+          </div>
+        )}
+
+        {gpsPosition && tripPois.length >= 1 && (
+          <div className="flex items-center justify-between text-[11px] text-[#5f6862] px-0.5">
+            <span>规划起点：</span>
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => setUseGpsStart(false)}
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                  !useGpsStart ? 'bg-[#1e5641] text-[#f6f2e9]' : 'bg-[#e3dac6] text-[#5f6862]'
+                }`}
+              >
+                第 1 站出发
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseGpsStart(true)}
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                  useGpsStart ? 'bg-[#1e5641] text-[#f6f2e9]' : 'bg-[#e3dac6] text-[#5f6862]'
+                }`}
+              >
+                {gpsPosition.isCached ? '上次位置' : '当前位置'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -467,7 +494,7 @@ export function TripPanel() {
           <button
             type="button"
             disabled={isPlanningRoute || tripPois.length === 0}
-            onClick={() => void planActiveTripRoute(Boolean(gpsPosition))}
+            onClick={() => void planActiveTripRoute(useGpsStart && Boolean(gpsPosition))}
             className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold disabled:opacity-45"
           >
             {isPlanningRoute ? (
@@ -475,7 +502,7 @@ export function TripPanel() {
             ) : (
               <Route className="w-3.5 h-3.5" />
             )}
-            <span>{isPlanningRoute ? '测算中…' : '测算多条路线'}</span>
+            <span>{isPlanningRoute ? '规划中…' : '规划多条路线'}</span>
           </button>
 
           {activeRoute && !routeStale && (

@@ -38,26 +38,48 @@ export function MapFloatingControls() {
   }, []);
 
   const handleLocate = async () => {
-    if (isTrackingGps && gpsPosition && watchIdRef.current !== null) {
+    if (isTrackingGps && gpsPosition && !gpsPosition.isCached && watchIdRef.current !== null) {
       flyTo(gpsPosition.lonWgs84, gpsPosition.latWgs84, Math.max(15, mapZoom));
       return;
     }
 
+    const fallbackToSavedLocation = (reason: string) => {
+      const saved = useAppStore.getState().settings.lastKnownLocation;
+      if (saved) {
+        const cached = { ...saved, isCached: true };
+        setGpsPosition(cached);
+        flyTo(cached.lonWgs84, cached.latWgs84, Math.max(14, mapZoom));
+        const timeStr = new Date(saved.timestamp).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        showToast(`${reason}，已显示上次保存的位置（${timeStr}）`, 'info');
+      } else {
+        showToast(`${reason}，请检查系统定位权限或开启位置服务`, 'error');
+      }
+    };
+
     try {
       if (Capacitor.isNativePlatform()) {
         await Geolocation.requestPermissions();
-        const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true });
+        const pos = await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 8000,
+        });
         const gps = {
           lonWgs84: pos.coords.longitude,
           latWgs84: pos.coords.latitude,
           accuracyM: pos.coords.accuracy,
           headingDeg: pos.coords.heading ?? undefined,
           timestamp: pos.timestamp,
+          isCached: false,
         };
         setGpsPosition(gps);
         setIsTrackingGps(true);
         flyTo(gps.lonWgs84, gps.latWgs84, 15);
-        showToast('已定位并开启持续跟随', 'success');
+        showToast('已定位并保存当前位置', 'success');
 
         stopWatch();
         watchKindRef.current = 'native';
@@ -71,6 +93,7 @@ export function MapFloatingControls() {
               accuracyM: update.coords.accuracy,
               headingDeg: update.coords.heading ?? undefined,
               timestamp: update.timestamp,
+              isCached: false,
             });
           }
         );
@@ -78,7 +101,7 @@ export function MapFloatingControls() {
       }
 
       if (!navigator.geolocation) {
-        showToast('当前环境不支持 GPS 定位', 'error');
+        fallbackToSavedLocation('当前环境不支持实时定位');
         return;
       }
 
@@ -90,11 +113,12 @@ export function MapFloatingControls() {
             accuracyM: pos.coords.accuracy,
             headingDeg: pos.coords.heading ?? undefined,
             timestamp: pos.timestamp,
+            isCached: false,
           };
           setGpsPosition(gps);
           setIsTrackingGps(true);
           flyTo(gps.lonWgs84, gps.latWgs84, 15);
-          showToast('已获取当前位置并开启跟随', 'success');
+          showToast('已获取当前位置并自动保存', 'success');
 
           stopWatch();
           watchKindRef.current = 'web';
@@ -106,6 +130,7 @@ export function MapFloatingControls() {
                 accuracyM: update.coords.accuracy,
                 headingDeg: update.coords.heading ?? undefined,
                 timestamp: update.timestamp,
+                isCached: false,
               });
             },
             () => {},
@@ -113,12 +138,12 @@ export function MapFloatingControls() {
           );
         },
         () => {
-          showToast('未能获取定位，请检查浏览器或系统定位权限', 'error');
+          fallbackToSavedLocation('暂未获取到实时定位');
         },
         { enableHighAccuracy: true, timeout: 10000 }
       );
     } catch {
-      showToast('定位权限被拒绝或暂不可用', 'error');
+      fallbackToSavedLocation('定位权限未开启或服务不可用');
     }
   };
 

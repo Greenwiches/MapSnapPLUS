@@ -76,7 +76,7 @@ export function LayerPanel() {
     <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-5 bg-[#f6f2e9]">
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold text-[#1c2420]">底图图幅（单选）</h3>
+          <h3 className="text-xs font-bold text-[#1c2420]">底图图层（单选）</h3>
           {!settings.tiandituToken.trim() ? (
             <button
               type="button"

@@ -555,6 +555,249 @@ async function planTransitOptions(
   });
 }
 
+function getPolylineMidpoint(coords: [number, number][]): CoordinateWgs84 | null {
+  if (coords.length === 0) return null;
+  const mid = coords[Math.floor(coords.length / 2)];
+  return { lon: mid[0], lat: mid[1] };
+}
+
+/** 去除距离、耗时与中点均几乎相同的重复驾车方案，保留最多 3 条真实不同路线 */
+export function dedupeDrivingOptions(options: RouteOptionSummary[]): RouteOptionSummary[] {
+  const unique: RouteOptionSummary[] = [];
+  for (const opt of options) {
+    const mid = getPolylineMidpoint(opt.segments[0]?.polylineWgs84 ?? []);
+    const isDup = unique.some((u) => {
+      if (Math.abs(u.distanceM - opt.distanceM) > 120) return false;
+      if (Math.abs(u.durationS - opt.durationS) > 45) return false;
+      const uMid = getPolylineMidpoint(u.segments[0]?.polylineWgs84 ?? []);
+      if (mid && uMid && haversineDistanceM(mid, uMid) > 120) return false;
+      return true;
+    });
+    if (!isDup) {
+      unique.push(opt);
+    }
+    if (unique.length >= 3) break;
+  }
+
+  if (unique.length === 0) return [];
+  const minDist = Math.min(...unique.map((o) => o.distanceM));
+  const minDur = Math.min(...unique.map((o) => o.durationS));
+
+  return unique.map((opt, idx) => {
+    let label = opt.label;
+    if (idx === 0) {
+      label = '推荐路线';
+    } else if (opt.distanceM <= minDist + 80 && opt.distanceM < unique[0].distanceM - 80) {
+      label = `方案${idx + 1} · 路程更短`;
+    } else if (opt.durationS <= minDur + 30 && opt.durationS < unique[0].durationS - 30) {
+      label = `方案${idx + 1} · 用时更短`;
+    } else if (!label || label.startsWith('方案')) {
+      label = `方案${idx + 1} · 备选`;
+    }
+    return { ...opt, label };
+  });
+}
+
+async function fetchDrivingPathsByStrategy(
+  origin: CoordinateWgs84,
+  dest: CoordinateWgs84,
+  key: string,
+  strategy: number,
+  waypoints?: CoordinateWgs84[]
+): Promise<Array<{ distanceM: number; durationS: number; coords: [number, number][]; steps: RouteStep[] }>> {
+  const o = wgs84ToGcj02(origin.lon, origin.lat);
+  const d = wgs84ToGcj02(dest.lon, dest.lat);
+  const params = new URLSearchParams({
+    key,
+    origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
+    destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
+    strategy: String(strategy),
+    extensions: 'base',
+  });
+  if (waypoints && waypoints.length > 0) {
+    params.set(
+      'waypoints',
+      waypoints
+        .map((wp) => {
+          const g = wgs84ToGcj02(wp.lon, wp.lat);
+          return `${g.lon.toFixed(6)},${g.lat.toFixed(6)}`;
+        })
+        .join(';')
+    );
+  }
+
+  const res = await fetch(`${AMAP_BASE}/v3/direction/driving?${params.toString()}`);
+  if (!res.ok) throw new Error(`高德驾车规划请求失败 (HTTP ${res.status})`);
+  const data = (await res.json()) as {
+    status?: string;
+    info?: string;
+    infocode?: string;
+    route?: {
+      paths?: Array<{
+        distance?: string;
+        duration?: string;
+        steps?: AmapRawStep[];
+      }>;
+    };
+  };
+  if (data.status !== '1') {
+    throw new Error(parseAmapError(data));
+  }
+  return (data.route?.paths ?? []).slice(0, 3).map((p) => {
+    const { coords, steps } = normalizeSteps(p.steps ?? []);
+    return {
+      distanceM: Number(p.distance ?? 0),
+      durationS: Number(p.duration ?? 0),
+      coords,
+      steps,
+    };
+  });
+}
+
+/** 统一驾车多方案请求：先查 strategy=10，若少于 2 条则并发补查最短与躲避拥堵并去重 */
+async function requestDrivingAlternatives(
+  origin: { id: string; coord: CoordinateWgs84 },
+  dest: { id: string; coord: CoordinateWgs84 },
+  key: string,
+  waypoints?: CoordinateWgs84[],
+  idPrefix = 'drive'
+): Promise<RouteOptionSummary[]> {
+  const mainPaths = await fetchDrivingPathsByStrategy(origin.coord, dest.coord, key, 10, waypoints);
+  const candidates: RouteOptionSummary[] = mainPaths.map((p, idx) => ({
+    id: `${idPrefix}_10_${idx}`,
+    label: idx === 0 ? '推荐路线' : `方案${idx + 1} · 备选`,
+    distanceM: p.distanceM,
+    durationS: p.durationS,
+    segments: [
+      {
+        fromPoiId: origin.id,
+        toPoiId: dest.id,
+        distanceM: p.distanceM,
+        durationS: p.durationS,
+        polylineWgs84: p.coords,
+        steps: p.steps,
+      },
+    ],
+  }));
+
+  if (candidates.length < 2) {
+    const extras = await Promise.allSettled([
+      fetchDrivingPathsByStrategy(origin.coord, dest.coord, key, 2, waypoints),
+      fetchDrivingPathsByStrategy(origin.coord, dest.coord, key, 4, waypoints),
+    ]);
+    const strategyNames = ['距离最短', '躲避拥堵'];
+    extras.forEach((result, i) => {
+      if (result.status !== 'fulfilled' || !result.value[0]) return;
+      const p = result.value[0];
+      candidates.push({
+        id: `${idPrefix}_s${i === 0 ? 2 : 4}`,
+        label: `备选 · ${strategyNames[i]}`,
+        distanceM: p.distanceM,
+        durationS: p.durationS,
+        segments: [
+          {
+            fromPoiId: origin.id,
+            toPoiId: dest.id,
+            distanceM: p.distanceM,
+            durationS: p.durationS,
+            polylineWgs84: p.coords,
+            steps: p.steps,
+          },
+        ],
+      });
+    });
+  }
+
+  const deduped = dedupeDrivingOptions(candidates);
+  if (deduped.length === 0) throw new Error('未规划出可用驾车路线');
+  return deduped;
+}
+
+/** 步行/骑行多路径解析（高德若返回多条 paths 则全部保留供切换） */
+async function requestActiveModeOptions(
+  from: { id: string; coord: CoordinateWgs84 },
+  to: { id: string; coord: CoordinateWgs84 },
+  mode: 'walking' | 'bicycling',
+  key: string
+): Promise<RouteOptionSummary[]> {
+  const o = wgs84ToGcj02(from.coord.lon, from.coord.lat);
+  const d = wgs84ToGcj02(to.coord.lon, to.coord.lat);
+  const endpoint = mode === 'walking' ? '/v3/direction/walking' : '/v4/direction/bicycling';
+  const params = new URLSearchParams({
+    key,
+    origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
+    destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
+  });
+
+  const res = await fetch(`${AMAP_BASE}${endpoint}?${params.toString()}`);
+  if (!res.ok) throw new Error(`高德路径规划请求失败 (HTTP ${res.status})`);
+
+  if (mode === 'bicycling') {
+    const data = (await res.json()) as {
+      errcode?: number;
+      errmsg?: string;
+      data?: { paths?: Array<{ distance?: number; duration?: number; steps?: AmapRawStep[] }> };
+    };
+    if (data.errcode !== 0) {
+      throw new Error(`高德骑行规划失败：${data.errmsg || data.errcode}`);
+    }
+    const paths = (data.data?.paths ?? []).slice(0, 3);
+    if (paths.length === 0) throw new Error('未规划出可用骑行路线');
+    return paths.map((path, idx) => {
+      const { coords, steps } = normalizeSteps(path.steps ?? []);
+      const distM = Number(path.distance ?? 0);
+      const durS = Number(path.duration ?? 0);
+      return {
+        id: `bicycling_${idx}`,
+        label: idx === 0 ? '推荐骑行' : `备选骑行 ${idx + 1}`,
+        distanceM: distM,
+        durationS: durS,
+        segments: [
+          {
+            fromPoiId: from.id,
+            toPoiId: to.id,
+            distanceM: distM,
+            durationS: durS,
+            polylineWgs84: coords,
+            steps,
+          },
+        ],
+      };
+    });
+  }
+
+  const data = (await res.json()) as {
+    status?: string;
+    info?: string;
+    infocode?: string;
+    route?: { paths?: Array<{ distance?: string; duration?: string; steps?: AmapRawStep[] }> };
+  };
+  if (data.status !== '1') throw new Error(parseAmapError(data));
+  const paths = (data.route?.paths ?? []).slice(0, 3);
+  if (paths.length === 0) throw new Error('未规划出可用步行路线');
+  return paths.map((path, idx) => {
+    const { coords, steps } = normalizeSteps(path.steps ?? []);
+    const distM = Number(path.distance ?? 0);
+    const durS = Number(path.duration ?? 0);
+    return {
+      id: `walking_${idx}`,
+      label: idx === 0 ? '推荐步行' : `备选步行 ${idx + 1}`,
+      distanceM: distM,
+      durationS: durS,
+      segments: [
+        {
+          fromPoiId: from.id,
+          toPoiId: to.id,
+          distanceM: distM,
+          durationS: durS,
+          polylineWgs84: coords,
+          steps,
+        },
+      ],
+    };
+  });
+}
+
 /** 单点“到这去”多方案路径规划 */
 export async function planAmapSingleRoute(
   originWgs84: CoordinateWgs84,
@@ -573,80 +816,16 @@ export async function planAmapSingleRoute(
   const to = { id: destPoiId, coord: destWgs84 };
 
   if (mode === 'driving') {
-    // 策略 10：高德官方多路径策略，单次请求直接返回最多 3 条不同方案
-    const o = wgs84ToGcj02(from.coord.lon, from.coord.lat);
-    const d = wgs84ToGcj02(to.coord.lon, to.coord.lat);
-    const params = new URLSearchParams({
-      key,
-      origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
-      destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
-      strategy: '10',
-      extensions: 'base',
-    });
-    const res = await fetch(`${AMAP_BASE}/v3/direction/driving?${params.toString()}`);
-    if (!res.ok) throw new Error(`高德驾车规划请求失败 (HTTP ${res.status})`);
-    const data = (await res.json()) as {
-      status?: string;
-      info?: string;
-      infocode?: string;
-      route?: {
-        paths?: Array<{
-          distance?: string;
-          duration?: string;
-          steps?: AmapRawStep[];
-        }>;
-      };
-    };
-    if (data.status !== '1') throw new Error(parseAmapError(data));
-    const paths = (data.route?.paths ?? []).slice(0, 3);
-    if (paths.length === 0) throw new Error('未规划出可用驾车路线');
-
-    const minDist = Math.min(...paths.map((p) => Number(p.distance ?? Infinity)));
-    return paths.map((p, idx) => {
-      const { coords, steps } = normalizeSteps(p.steps ?? []);
-      const distM = Number(p.distance ?? 0);
-      const durS = Number(p.duration ?? 0);
-      const label =
-        idx === 0
-          ? '方案一 · 推荐'
-          : distM <= minDist + 50
-          ? `方案${idx + 1} · 路程更短`
-          : `方案${idx + 1} · 备选`;
-      return {
-        id: `drive_${idx}`,
-        label,
-        distanceM: distM,
-        durationS: durS,
-        segments: [
-          {
-            fromPoiId: from.id,
-            toPoiId: to.id,
-            distanceM: distM,
-            durationS: durS,
-            polylineWgs84: coords,
-            steps,
-          },
-        ],
-      };
-    });
+    return requestDrivingAlternatives(from, to, key, undefined, 'drive');
   }
 
-  const seg = await planSegmentPair(from, to, mode, key);
-  return [
-    {
-      id: `${mode}_0`,
-      label: mode === 'walking' ? '推荐步行' : '推荐骑行',
-      distanceM: seg.distanceM,
-      durationS: seg.durationS,
-      segments: [seg],
-    },
-  ];
+  return requestActiveModeOptions(from, to, mode, key);
 }
 
 /**
  * 规划多点串行行程路线并统一转回 WGS-84
- * - 驾车 ≤ 17 站时优先单次带 waypoints 请求降低 QPS
- * - 步行 / 骑行逐段请求并插入 250ms 节流
+ * - 驾车 2–18 站统一走 requestDrivingAlternatives 输出多条真实可选路线
+ * - 步行 / 骑行 2 站解析全部返回路径；多站逐段请求并节流 250ms
  */
 export async function planAmapRoute(
   tripId: string,
@@ -657,7 +836,7 @@ export async function planAmapRoute(
 ): Promise<CachedRoute> {
   const key = ensureKey(apiKey);
   if (orderedPois.length === 0 || (orderedPois.length < 2 && !startOrigin)) {
-    throw new Error('至少需要 2 个目标点（或开启定位后选 1 个目标点）才能规划路线');
+    throw new Error('至少需要 2 个目标点（或提供起点后选 1 个目标点）才能规划路线');
   }
 
   const nodes: Array<{ id: string; coord: CoordinateWgs84 }> = [];
@@ -690,78 +869,38 @@ export async function planAmapRoute(
     };
   }
 
-  // 驾车多途经点一次请求优化（strategy=10 返回多条备选方案供同屏切换）
-  if (mode === 'driving' && nodes.length >= 3 && nodes.length <= 18) {
-    const o = wgs84ToGcj02(nodes[0].coord.lon, nodes[0].coord.lat);
-    const d = wgs84ToGcj02(nodes[nodes.length - 1].coord.lon, nodes[nodes.length - 1].coord.lat);
-    const wps = nodes
-      .slice(1, -1)
-      .map((n) => {
-        const g = wgs84ToGcj02(n.coord.lon, n.coord.lat);
-        return `${g.lon.toFixed(6)},${g.lat.toFixed(6)}`;
-      })
-      .join(';');
-
-    const params = new URLSearchParams({
+  // 驾车 2–18 个节点统一走多策略去重规划，确保多方案稳定呈现
+  if (mode === 'driving' && nodes.length >= 2 && nodes.length <= 18) {
+    const waypoints = nodes.length >= 3 ? nodes.slice(1, -1).map((n) => n.coord) : undefined;
+    const alternatives = await requestDrivingAlternatives(
+      nodes[0],
+      nodes[nodes.length - 1],
       key,
-      origin: `${o.lon.toFixed(6)},${o.lat.toFixed(6)}`,
-      destination: `${d.lon.toFixed(6)},${d.lat.toFixed(6)}`,
-      waypoints: wps,
-      strategy: '10',
-      extensions: 'base',
-    });
-
-    const res = await fetch(`${AMAP_BASE}/v3/direction/driving?${params.toString()}`);
-    if (!res.ok) throw new Error(`驾车多点规划失败 (HTTP ${res.status})`);
-    const data = (await res.json()) as {
-      status?: string;
-      info?: string;
-      infocode?: string;
-      route?: {
-        paths?: Array<{
-          distance?: string;
-          duration?: string;
-          steps?: AmapRawStep[];
-        }>;
-      };
-    };
-    if (data.status !== '1') throw new Error(parseAmapError(data));
-    const paths = (data.route?.paths ?? []).slice(0, 3);
-    if (paths.length === 0) throw new Error('未规划出可用驾车路线');
-
-    const minDist = Math.min(...paths.map((p) => Number(p.distance ?? Infinity)));
-    const alternatives: RouteOptionSummary[] = paths.map((p, idx) => {
-      const { coords, steps } = normalizeSteps(p.steps ?? []);
-      const distM = Number(p.distance ?? 0);
-      const durS = Number(p.duration ?? 0);
-      const label =
-        idx === 0
-          ? '方案一 · 推荐'
-          : distM <= minDist + 50
-          ? `方案${idx + 1} · 路程更短`
-          : `方案${idx + 1} · 备选`;
-      return {
-        id: `drive_multi_${idx}`,
-        label,
-        distanceM: distM,
-        durationS: durS,
-        segments: [
-          {
-            fromPoiId: nodes[0].id,
-            toPoiId: nodes[nodes.length - 1].id,
-            distanceM: distM,
-            durationS: durS,
-            polylineWgs84: coords,
-            steps,
-          },
-        ],
-      };
-    });
+      waypoints,
+      'drive_multi'
+    );
     const first = alternatives[0];
     return {
       id: `route_${tripId}_driving`,
       tripId,
       mode: 'driving',
+      waypointPoiIds: orderedPois.map((p) => p.id),
+      totalDistanceM: first.distanceM,
+      totalDurationS: first.durationS,
+      segments: first.segments,
+      selectedOptionId: first.id,
+      alternatives,
+      updatedAt: Date.now(),
+    };
+  }
+
+  if ((mode === 'walking' || mode === 'bicycling') && nodes.length === 2) {
+    const alternatives = await requestActiveModeOptions(nodes[0], nodes[1], mode, key);
+    const first = alternatives[0];
+    return {
+      id: `route_${tripId}_${mode}`,
+      tripId,
+      mode,
       waypointPoiIds: orderedPois.map((p) => p.id),
       totalDistanceM: first.distanceM,
       totalDurationS: first.durationS,

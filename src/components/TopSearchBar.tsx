@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookmarkPlus,
+  Check,
   Cloud,
   CloudOff,
   History,
@@ -16,15 +16,16 @@ import {
   X,
 } from 'lucide-react';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
+import { findMatchingSavedPoi } from '../geo/poiMatch';
 import { fetchAmapInputTips, searchAmapAround, searchAmapPoi } from '../services/amap';
 import { useAppStore } from '../store/useAppStore';
 import type { InputTipCandidate, SearchPoiCandidate } from '../types/models';
 
 const QUICK_CATEGORIES = [
-  { keyword: '美食', label: '食肆', Icon: Utensils },
-  { keyword: '停车场', label: '泊车', Icon: ParkingCircle },
-  { keyword: '地铁站', label: '轨交', Icon: TrainFront },
-  { keyword: '卫生间', label: '便所', Icon: MapPin },
+  { keyword: '美食', label: '美食', Icon: Utensils },
+  { keyword: '停车场', label: '停车场', Icon: ParkingCircle },
+  { keyword: '地铁站', label: '地铁站', Icon: TrainFront },
+  { keyword: '卫生间', label: '卫生间', Icon: MapPin },
 ];
 
 export function TopSearchBar() {
@@ -62,6 +63,21 @@ export function TopSearchBar() {
       .slice(0, 6);
   }, [query, pois]);
 
+  // 若在线搜索结果已匹配到某个本地收藏 POI，从顶部“已收藏”栏去重隐藏，杜绝出现两条同名结果
+  const onlineMatchedSavedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of results) {
+      const m = findMatchingSavedPoi(r, pois);
+      if (m) ids.add(m.id);
+    }
+    return ids;
+  }, [results, pois]);
+
+  const dedupedLocalMatches = useMemo(
+    () => localMatches.filter((p) => !onlineMatchedSavedIds.has(p.id)),
+    [localMatches, onlineMatchedSavedIds]
+  );
+
   useEffect(() => {
     if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
     const seq = ++tipReqSeqRef.current;
@@ -92,7 +108,7 @@ export function TopSearchBar() {
 
     if (settings.networkMode === 'offline') {
       setResults([]);
-      setError(localMatches.length > 0 ? null : '仅离线模式：本地图钉中未找到匹配地点');
+      setError(localMatches.length > 0 ? null : '仅离线模式：已收藏地点中未找到匹配项');
       return;
     }
 
@@ -103,7 +119,7 @@ export function TopSearchBar() {
       const list = await searchAmapPoi(q, settings.amapWebKey);
       setResults(list);
       if (list.length === 0) {
-        setError('未检索到相关地点，可更换关键词或长按地图手动扎针');
+        setError('未搜索到相关地点，可更换关键词或长按地图添加标点');
       }
     } catch (err) {
       setResults([]);
@@ -118,7 +134,7 @@ export function TopSearchBar() {
     setOpenDropdown(true);
     setTips([]);
     if (settings.networkMode === 'offline') {
-      setError('仅离线模式无法检索周边，请切换至“自动”');
+      setError('仅离线模式无法搜索周边，请切换至“自动”');
       return;
     }
     setSearching(true);
@@ -129,7 +145,7 @@ export function TopSearchBar() {
     try {
       const list = await searchAmapAround(center, keyword, settings.amapWebKey);
       setResults(list);
-      if (list.length === 0) setError(`方圆 2 km 内未找到「${keyword}」`);
+      if (list.length === 0) setError(`周边 2 km 内未找到「${keyword}」`);
     } catch (err) {
       setResults([]);
       setError(err instanceof Error ? err.message : '周边搜索失败');
@@ -143,8 +159,14 @@ export function TopSearchBar() {
   };
 
   const handlePreview = (c: SearchPoiCandidate) => {
-    setPreviewCandidate(c);
-    flyTo(c.lonWgs84, c.latWgs84, 16);
+    const matched = findMatchingSavedPoi(c, pois);
+    if (matched) {
+      setSelectedPoiId(matched.id);
+      flyTo(matched.lonWgs84, matched.latWgs84, Math.max(15, useAppStore.getState().mapZoom));
+    } else {
+      setPreviewCandidate(c);
+      flyTo(c.lonWgs84, c.latWgs84, 16);
+    }
     setOpenDropdown(false);
   };
 
@@ -183,7 +205,7 @@ export function TopSearchBar() {
               setOpenDropdown(true);
             }}
             onFocus={() => setOpenDropdown(true)}
-            placeholder={isOfflineMode ? '离线检索我的收藏图钉…' : '寻访地标、食肆或收藏'}
+            placeholder={isOfflineMode ? '离线搜索已收藏地点…' : '搜索地点、美食或已收藏'}
             className="flex-1 bg-transparent text-[13.5px] text-[#1c2420] placeholder:text-[#7c837c] outline-none min-w-0"
           />
           {query && (
@@ -208,15 +230,14 @@ export function TopSearchBar() {
             disabled={searching}
             className="atlas-press shrink-0 bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold px-3.5 py-1.5 rounded-full disabled:opacity-50"
           >
-            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '寻访'}
+            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '搜索'}
           </button>
         </form>
 
-        {/* 圆润苹果风两档拨片胶囊 */}
         <button
           type="button"
           onClick={handleToggleMode}
-          title="切换模式：自动（优先读本地离线瓦片） / 仅离线"
+          title="切换模式：自动（优先读本地离线地图） / 仅离线"
           className={`atlas-press shrink-0 flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold shadow-md border ${
             isOfflineMode
               ? 'bg-[#b88028] text-[#f6f2e9] border-[#b88028]'
@@ -243,8 +264,8 @@ export function TopSearchBar() {
       {openDropdown && (
         <div className="mt-2.5 atlas-surface rounded-[24px] max-h-[62vh] overflow-y-auto thin-scroll">
           <div className="flex items-center justify-between px-4 py-2 border-b border-[#1c2420]/8">
-            <span className="text-[10px] font-instrument tracking-widest uppercase text-[#5f6862]">
-              {query.trim() ? 'SEARCH INDEX' : 'NEARBY & HISTORY'}
+            <span className="text-[11px] font-medium text-[#5f6862]">
+              {query.trim() ? '搜索结果' : '周边快捷搜索与历史'}
             </span>
             <button
               type="button"
@@ -276,7 +297,7 @@ export function TopSearchBar() {
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] text-[#5f6862] flex items-center gap-1">
                       <History className="w-3 h-3" />
-                      足迹检索
+                      搜索历史
                     </span>
                     <button
                       type="button"
@@ -304,12 +325,12 @@ export function TopSearchBar() {
             </div>
           )}
 
-          {localMatches.length > 0 && (
+          {dedupedLocalMatches.length > 0 && (
             <div className="border-b border-[#1c2420]/8">
-              <div className="px-4 py-1.5 bg-[#1e5641]/10 text-[10px] font-semibold text-[#1e5641]">
-                我的永久图钉（离线直达 · {localMatches.length}）
+              <div className="px-4 py-1.5 bg-[#1e5641]/10 text-[10.5px] font-semibold text-[#1e5641]">
+                已收藏地点（离线可用 · {dedupedLocalMatches.length}）
               </div>
-              {localMatches.map((p) => (
+              {dedupedLocalMatches.map((p) => (
                 <button
                   key={p.id}
                   type="button"
@@ -325,7 +346,7 @@ export function TopSearchBar() {
                       {p.address || p.category}
                     </div>
                   </div>
-                  <span className="text-[10px] text-[#1e5641] font-semibold shrink-0">前往</span>
+                  <span className="text-[10.5px] text-[#1e5641] font-semibold shrink-0">查看</span>
                 </button>
               ))}
             </div>
@@ -333,8 +354,8 @@ export function TopSearchBar() {
 
           {tips.length > 0 && results.length === 0 && (
             <div className="border-b border-[#1c2420]/8">
-              <div className="px-4 py-1 bg-[#eae3d2]/60 text-[10px] font-medium text-[#5f6862]">
-                联想词条
+              <div className="px-4 py-1 bg-[#eae3d2]/60 text-[10.5px] font-medium text-[#5f6862]">
+                输入联想
               </div>
               {tips.map((t) => {
                 const candidate: SearchPoiCandidate | null =
@@ -350,6 +371,7 @@ export function TopSearchBar() {
                         rawGcj02: t.rawGcj02,
                       }
                     : null;
+                const matched = candidate ? findMatchingSavedPoi(candidate, pois) : undefined;
                 return (
                   <div
                     key={t.id}
@@ -358,7 +380,11 @@ export function TopSearchBar() {
                     <button
                       type="button"
                       onClick={() =>
-                        candidate ? handlePreview(candidate) : void runSearch(t.name)
+                        matched
+                          ? handleSelectLocal(matched.id, matched.lonWgs84, matched.latWgs84)
+                          : candidate
+                          ? handlePreview(candidate)
+                          : void runSearch(t.name)
                       }
                       className="flex items-center gap-2 flex-1 min-w-0 text-left"
                     >
@@ -370,16 +396,28 @@ export function TopSearchBar() {
                         </div>
                       </div>
                     </button>
-                    {candidate && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSave(candidate)}
-                        className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[10px] font-semibold"
-                      >
-                        <BookmarkPlus className="w-3 h-3" />
-                        扎针
-                      </button>
-                    )}
+                    {candidate &&
+                      (matched ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectLocal(matched.id, matched.lonWgs84, matched.latWgs84)
+                          }
+                          className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2a7b5c]/15 text-[#1e5641] text-[11px] font-semibold"
+                        >
+                          <Check className="w-3 h-3" />
+                          已收藏
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleSave(candidate)}
+                          className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[11px] font-semibold"
+                        >
+                          <Star className="w-3 h-3 fill-[#f6f2e9]" />
+                          收藏
+                        </button>
+                      ))}
                   </div>
                 );
               })}
@@ -406,6 +444,7 @@ export function TopSearchBar() {
           )}
 
           {results.map((c) => {
+            const matched = findMatchingSavedPoi(c, pois);
             const dist = haversineDistanceM(mapCenterWgs84, {
               lon: c.lonWgs84,
               lat: c.latWgs84,
@@ -421,7 +460,11 @@ export function TopSearchBar() {
                   className="flex-1 text-left min-w-0"
                 >
                   <div className="flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-[#1e5641] shrink-0" />
+                    <MapPin
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        matched ? 'text-[#d95d39]' : 'text-[#1e5641]'
+                      }`}
+                    />
                     <span className="text-[13.5px] font-bold font-editorial text-[#1c2420] truncate">
                       {c.name}
                     </span>
@@ -436,14 +479,27 @@ export function TopSearchBar() {
                     <span className="font-instrument">{formatDistance(dist)}</span>
                   </p>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSave(c)}
-                  className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[11px] font-semibold"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  收藏
-                </button>
+                {matched ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectLocal(matched.id, matched.lonWgs84, matched.latWgs84)
+                    }
+                    className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2a7b5c]/15 text-[#1e5641] text-[11px] font-semibold"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    已收藏
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSave(c)}
+                    className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[11px] font-semibold"
+                  >
+                    <Star className="w-3.5 h-3.5 fill-[#f6f2e9]" />
+                    收藏
+                  </button>
+                )}
               </div>
             );
           })}

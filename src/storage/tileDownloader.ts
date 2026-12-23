@@ -1,9 +1,64 @@
 import JSZip from 'jszip';
 import { iterateTilesInBbox } from '../geo/tileMath';
-import { buildTileUrl } from '../services/wmts';
-import type { AppSettings, LayerConfig, OfflineRegion } from '../types/models';
-import { deleteTileBlob, getTileBlob, getTileBlobSize, putTileBlob } from './blobAdapter';
+import { buildTileUrl, fetchTileBinary } from '../services/wmts';
+import type { AppSettings, BBoxWgs84, LayerConfig, OfflineRegion } from '../types/models';
+import {
+  deleteTileBlob,
+  getPermanentTileBlobSize,
+  getTileBlob,
+  promoteCacheTileToPermanent,
+  putTileBlob,
+  requestPersistentStorage,
+} from './blobAdapter';
 import { db } from './db';
+
+/**
+ * 预分析指定范围与图层中哪些瓦片已永久下载（避免第二次重复下载）。
+ * 超过 maxCheck 上限时按已扫描部分估算并标记 truncated。
+ */
+export async function analyzeRegionCoverage(
+  bbox: BBoxWgs84,
+  minZoom: number,
+  maxZoom: number,
+  layerIds: string[],
+  layers: LayerConfig[],
+  settings: AppSettings,
+  maxCheck = 4500
+): Promise<{
+  totalTiles: number;
+  alreadyPermanentCount: number;
+  needDownloadCount: number;
+  truncated: boolean;
+}> {
+  const selectedLayers = layers.filter((l) => layerIds.includes(l.id));
+  let totalTiles = 0;
+  let checked = 0;
+  let alreadyPermanentCount = 0;
+  let truncated = false;
+
+  for (const tile of iterateTilesInBbox(bbox, minZoom, maxZoom)) {
+    for (const layer of selectedLayers) {
+      totalTiles++;
+      if (checked < maxCheck) {
+        checked++;
+        const ext = layer.tileExt || 'png';
+        const size = await getPermanentTileBlobSize(layer.id, tile.z, tile.x, tile.y, ext, settings);
+        if (size !== null) {
+          alreadyPermanentCount++;
+        }
+      } else {
+        truncated = true;
+      }
+    }
+  }
+
+  return {
+    totalTiles,
+    alreadyPermanentCount,
+    needDownloadCount: Math.max(0, totalTiles - alreadyPermanentCount),
+    truncated,
+  };
+}
 
 interface ActiveTaskHandle {
   paused: boolean;
@@ -61,12 +116,14 @@ export async function runRegionDownload(
     ...region,
     tileCount: jobs.length,
     downloadedCount: 0,
+    skippedCount: 0,
     failedCount: 0,
     sizeBytes: 0,
     status: 'downloading',
     updatedAt: Date.now(),
   };
 
+  void requestPersistentStorage();
   await db.offlineRegions.put(current);
   onProgress(current);
 
@@ -91,21 +148,49 @@ export async function runRegionDownload(
       const ext = job.layer.tileExt || 'png';
 
       try {
-        const existingSize = await getTileBlobSize(job.layer.id, job.z, job.x, job.y, ext, settings);
-        if (existingSize !== null) {
+        // 1) 已在永久离线区 → 跳过，绝不重复下载
+        const permanentSize = await getPermanentTileBlobSize(
+          job.layer.id,
+          job.z,
+          job.x,
+          job.y,
+          ext,
+          settings
+        );
+        if (permanentSize !== null) {
           current.downloadedCount++;
-          current.sizeBytes += existingSize;
+          current.skippedCount = (current.skippedCount ?? 0) + 1;
+          current.sizeBytes += permanentSize;
           await flush();
           continue;
         }
 
+        // 2) 若临时浏览缓存里已有有效图片 → 直接晋升为永久离线瓦片（0 网络请求）
+        const promotedSize = await promoteCacheTileToPermanent(
+          job.layer.id,
+          job.z,
+          job.x,
+          job.y,
+          ext,
+          settings
+        );
+        if (promotedSize !== null) {
+          current.downloadedCount++;
+          current.skippedCount = (current.skippedCount ?? 0) + 1;
+          current.sizeBytes += promotedSize;
+          await flush();
+          continue;
+        }
+
+        // 3) 真实网络拉取并严格校验为 image/*
         const url = buildTileUrl(job.layer, job.z, job.x, job.y, settings);
-        const res = await fetch(url);
-        if (!res.ok) {
+        const blob = await fetchTileBinary(url, {
+          isTianditu: Boolean(job.layer.requiresTiandituToken),
+        });
+        if (!blob) {
           current.failedCount++;
         } else {
-          const blob = await res.blob();
-          await putTileBlob(job.layer.id, job.z, job.x, job.y, ext, blob, settings);
+          await putTileBlob(job.layer.id, job.z, job.x, job.y, ext, blob, settings, 'permanent');
           current.downloadedCount++;
           current.sizeBytes += blob.size;
         }
@@ -165,7 +250,7 @@ export async function deleteRegionWithTiles(
     for (const t of iterateTilesInBbox(region.bboxWgs84, region.minZoom, region.maxZoom)) {
       const k = `${lid}/${t.z}/${t.x}/${t.y}`;
       if (!keepSet.has(k)) {
-        await deleteTileBlob(lid, t.z, t.x, t.y, ext, settings);
+        await deleteTileBlob(lid, t.z, t.x, t.y, ext, settings, 'permanent');
       }
     }
   }
@@ -234,7 +319,7 @@ export async function importOfflineRegionArchive(
     const buf = await zip.files[path].async('arraybuffer');
     const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png';
     const blob = new Blob([buf], { type: mime });
-    await putTileBlob(layerId, z, x, y, ext, blob, settings);
+    await putTileBlob(layerId, z, x, y, ext, blob, settings, 'permanent');
     importedTiles++;
     totalBytes += blob.size;
   }

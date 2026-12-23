@@ -42,7 +42,7 @@ export function OnboardingModal() {
               Field Atlas · MapSnapPLUS
             </div>
             <h2 className="font-editorial text-lg font-bold text-[#1c2420] mt-0.5">
-              欢迎启程
+              欢迎使用
             </h2>
           </div>
           <div className="flex gap-1.5">

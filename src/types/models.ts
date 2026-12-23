@@ -32,6 +32,8 @@ export type PoiSource = 'amap_search' | 'manual_pin' | 'demo' | 'import';
 /** 永久保存的目标点 */
 export interface SavedPoi {
   id: string;
+  /** 高德 POI 唯一 ID（用于搜索去重及查询关联门/AOI） */
+  amapId?: string;
   name: string;
   category: string;
   address: string;
@@ -125,6 +127,8 @@ export interface OfflineRegion {
   maxZoom: number;
   tileCount: number;
   downloadedCount: number;
+  /** 本次下载中自动跳过的已下载瓦片数 */
+  skippedCount?: number;
   failedCount: number;
   sizeBytes: number;
   status: OfflineRegionStatus;
@@ -181,12 +185,16 @@ export interface AppSettings {
   storageLocationMode: StorageLocationMode;
   customStoragePath: string;
   exportIncludeRoutes: boolean;
-  /** v2 新手引导完成标记 */
+  /** 新手引导完成标记 */
   onboardingCompleted: boolean;
   /** 永久保存 POI 在地图上完整高亮浮现的缩放级别阈值 */
   poiRevealZoom: number;
   /** 搜索历史（本地持久化） */
   searchHistory: string[];
+  /** 最近一次成功获取的真实位置（持久化，无需每次开启系统位置服务） */
+  lastKnownLocation?: GpsPosition;
+  /** 是否已向用户发起过位置权限授权请求 */
+  locationPermissionPrompted?: boolean;
 }
 
 /** 高德 POI 搜索候选项（已转 WGS-84） */
@@ -222,6 +230,52 @@ export interface GpsPosition {
   accuracyM?: number;
   headingDeg?: number;
   timestamp: number;
+  /** true 表示恢复自本地保存的上次位置，非当前实时定位 */
+  isCached?: boolean;
+}
+
+/** POI 关联出入口 / 其他门 */
+export interface PoiRelatedGate {
+  id: string;
+  name: string;
+  shortLabel: string;
+  lonWgs84: number;
+  latWgs84: number;
+  address?: string;
+}
+
+/** POI 主体 AOI 多边形边界（WGS-84） */
+export interface PoiAoiGeometry {
+  name: string;
+  /** MultiPolygon 坐标：polygon -> ring -> [lon, lat] */
+  polygonsWgs84: [number, number][][][];
+  source: 'amap' | 'osm_nominatim' | 'osm_overpass';
+}
+
+/** POI 扩展空间信息（关联其他门 + 主体 AOI 边界），本地持久化缓存 */
+export interface PoiEnrichmentData {
+  cacheKey: string;
+  subjectName: string;
+  parentPoiId?: string;
+  gates: PoiRelatedGate[];
+  aoi?: PoiAoiGeometry;
+  updatedAt: number;
+}
+
+/** 路线起终点端点定义 */
+export type RouteEndpointKind =
+  | 'gps'
+  | 'last_known_gps'
+  | 'previous_poi'
+  | 'poi'
+  | 'search'
+  | 'map_center';
+
+export interface RouteEndpoint {
+  id: string;
+  name: string;
+  coord: CoordinateWgs84;
+  kind: RouteEndpointKind;
 }
 
 /** 导出格式 */
@@ -240,8 +294,12 @@ export interface ConfirmDialogState {
   onConfirm: () => void | Promise<void>;
 }
 
-/** 单点“到这去”预览状态 */
+/** 路线规划与路线详情预览状态 */
 export interface SingleRoutePreviewState {
+  /** custom = 自定义起终点/单点规划；trip_view = 查看当前行程已规划路线详情 */
+  sourceKind: 'custom' | 'trip_view';
+  origin: RouteEndpoint;
+  destination: RouteEndpoint;
   destPoiId: string;
   destName: string;
   destCoord: CoordinateWgs84;

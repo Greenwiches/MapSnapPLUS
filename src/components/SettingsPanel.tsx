@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Eye, FolderOpen, HelpCircle, KeyRound, Loader2, Sparkles, Trash2 } from 'lucide-react';
+import { Eye, FolderOpen, HelpCircle, KeyRound, Loader2, LocateFixed, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { formatBytes } from '../geo/tileMath';
 import { testAmapKey } from '../services/amap';
+import { testTiandituToken } from '../services/wmts';
 import {
-  clearAllTileCache,
+  clearBrowseTileCache,
   getStorageDisplayLabel,
   getStorageSummary,
   isWebDirectoryPickerSupported,
@@ -17,6 +18,7 @@ export default function SettingsPanel() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const activateTiandituDefault = useAppStore((s) => s.activateTiandituDefault);
+  const clearSavedLocation = useAppStore((s) => s.clearSavedLocation);
   const loadDemoTripData = useAppStore((s) => s.loadDemoTripData);
   const clearDemoPois = useAppStore((s) => s.clearDemoPois);
   const openConfirm = useAppStore((s) => s.openConfirm);
@@ -26,7 +28,12 @@ export default function SettingsPanel() {
   const [tdtToken, setTdtToken] = useState(settings.tiandituToken);
   const [customSubPath, setCustomSubPath] = useState(settings.customStoragePath);
   const [testingAmap, setTestingAmap] = useState(false);
+  const [testingTdt, setTestingTdt] = useState(false);
   const [storageInfo, setStorageInfo] = useState<{
+    permanentTileCount: number;
+    permanentTileBytes: number;
+    cacheTileCount: number;
+    cacheTileBytes: number;
     tileCount: number;
     tileBytes: number;
     photoCount: number;
@@ -64,6 +71,22 @@ export default function SettingsPanel() {
     }
   };
 
+  const handleTestTdt = async () => {
+    setTestingTdt(true);
+    try {
+      const clean = tdtToken.trim();
+      const res = await testTiandituToken(clean);
+      if (res.ok) {
+        await updateSettings({ tiandituToken: clean });
+        showToast(res.message, 'success');
+      } else {
+        showToast(res.message, 'error');
+      }
+    } finally {
+      setTestingTdt(false);
+    }
+  };
+
   const handlePickMode = async (mode: StorageLocationMode) => {
     if (mode === 'custom_dir' && !Capacitor.isNativePlatform()) {
       try {
@@ -89,14 +112,15 @@ export default function SettingsPanel() {
 
   const handleClearCache = () => {
     openConfirm({
-      title: '清空本地瓦片缓存？',
-      description: '将删除 IndexedDB 中的全部浏览缓存与已下载瓦片，永久收藏的 POI 与现场照片不受影响。',
-      confirmLabel: '确认清空',
-      danger: true,
+      title: '清理临时浏览缓存？',
+      description:
+        '仅清理日常浏览产生的临时瓦片缓存。你手动下载的“永久离线地图”、收藏地点和现场照片均终身保留，不会被删除。',
+      confirmLabel: '清理临时缓存',
+      danger: false,
       onConfirm: async () => {
-        await clearAllTileCache(settings);
+        await clearBrowseTileCache(settings);
         setStorageInfo(await getStorageSummary(settings));
-        showToast('已清空本地瓦片缓存', 'info');
+        showToast('已清理临时浏览缓存（永久离线地图已完整保留）', 'success');
       },
     });
   };
@@ -152,22 +176,22 @@ export default function SettingsPanel() {
 
         <div className="space-y-1">
           <label className="text-[11px] font-medium text-[#5f6862]">
-            天地图 Token（填入后自动启用中文影像与注记）
+            天地图 Token（控制台应用类型需选「浏览器端」，填入后自动启用中文影像与注记）
           </label>
           <input
             type="password"
             value={tdtToken}
             onChange={(e) => setTdtToken(e.target.value)}
-            placeholder="粘贴国家地理信息公共服务平台 Token"
+            placeholder="粘贴国家地理信息公共服务平台「浏览器端」Token"
             className="w-full text-xs font-instrument text-[#1c2420] placeholder:text-[#8c928c] bg-[#eae3d2]/60 border border-[#1c2420]/10 rounded-2xl px-3.5 py-2.5 outline-none focus:border-[#1e5641]"
           />
         </div>
 
-        <div className="flex gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => void handleSaveKeys()}
-            className="atlas-press flex-1 py-2.5 rounded-full bg-[#1c2420] hover:bg-[#2c3832] text-[#f6f2e9] text-xs font-semibold"
+            className="atlas-press py-2.5 rounded-full bg-[#1c2420] hover:bg-[#2c3832] text-[#f6f2e9] text-xs font-semibold"
           >
             保存密钥
           </button>
@@ -175,13 +199,46 @@ export default function SettingsPanel() {
             type="button"
             disabled={testingAmap || !amapKey.trim()}
             onClick={() => void handleTestAmap()}
-            className="atlas-press px-4 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-xs font-semibold text-[#1c2420] disabled:opacity-45 inline-flex items-center gap-1"
+            className="atlas-press px-2 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[11px] font-semibold text-[#1c2420] disabled:opacity-45 inline-flex items-center justify-center gap-1"
           >
-            {testingAmap && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            测试高德 Key
+            {testingAmap && <Loader2 className="w-3 h-3 animate-spin" />}
+            测高德 Key
+          </button>
+          <button
+            type="button"
+            disabled={testingTdt || !tdtToken.trim()}
+            onClick={() => void handleTestTdt()}
+            className="atlas-press px-2 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[11px] font-semibold text-[#1c2420] disabled:opacity-45 inline-flex items-center justify-center gap-1"
+          >
+            {testingTdt && <Loader2 className="w-3 h-3 animate-spin" />}
+            测天地图
           </button>
         </div>
       </section>
+
+      {/* 上次保存的位置 */}
+      {settings.lastKnownLocation && (
+        <section className="space-y-2 rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#1c2420]">
+              <LocateFixed className="w-3.5 h-3.5 text-[#1e5641]" />
+              <span>已保存上次位置</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void clearSavedLocation()}
+              className="text-[10.5px] font-semibold text-[#b43c2a] hover:underline"
+            >
+              清除记录
+            </button>
+          </div>
+          <p className="text-[11px] font-instrument text-[#5f6862]">
+            {settings.lastKnownLocation.latWgs84.toFixed(5)}°N,{' '}
+            {settings.lastKnownLocation.lonWgs84.toFixed(5)}°E ·{' '}
+            {new Date(settings.lastKnownLocation.timestamp).toLocaleString('zh-CN')}
+          </p>
+        </section>
+      )}
 
       {/* 文件存放位置选择 */}
       <section className="space-y-2.5 pt-4 border-t border-[#1c2420]/10">
@@ -283,22 +340,41 @@ export default function SettingsPanel() {
         </label>
 
         {storageInfo && (
-          <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px]">
-            <div className="text-[#5f6862] leading-relaxed">
-              缓存瓦片：<b className="font-instrument text-[#1c2420]">{storageInfo.tileCount}</b> 张（
-              <span className="font-instrument">{formatBytes(storageInfo.tileBytes)}</span>）
-              <br />
-              现场照片：<b className="font-instrument text-[#1c2420]">{storageInfo.photoCount}</b> 张（
-              <span className="font-instrument">{formatBytes(storageInfo.photoBytes)}</span>）
+          <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-3 space-y-2 text-[11px]">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#1c2420]/8">
+              <div className="text-[#1c2420] leading-relaxed">
+                <span className="inline-flex items-center gap-1 font-bold text-[#1e5641]">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  永久离线地图
+                </span>
+                ：
+                <b className="font-instrument">{storageInfo.permanentTileCount}</b> 张（
+                <span className="font-instrument">
+                  {formatBytes(storageInfo.permanentTileBytes)}
+                </span>
+                ）
+                <div className="text-[10px] text-[#5f6862]">
+                  终身保留，点击“清理浏览缓存”不会删除
+                </div>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleClearCache}
-              className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#d95d39]/14 text-[#b43c2a] hover:bg-[#d95d39]/22 font-semibold"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              清缓存
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[#5f6862] leading-relaxed">
+                临时浏览缓存：<b className="font-instrument text-[#1c2420]">{storageInfo.cacheTileCount}</b> 张（
+                <span className="font-instrument">{formatBytes(storageInfo.cacheTileBytes)}</span>）
+                <br />
+                现场照片：<b className="font-instrument text-[#1c2420]">{storageInfo.photoCount}</b> 张（
+                <span className="font-instrument">{formatBytes(storageInfo.photoBytes)}</span>）
+              </div>
+              <button
+                type="button"
+                onClick={handleClearCache}
+                className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1c2420]/10 text-[#1c2420] hover:bg-[#1c2420]/18 font-semibold"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                清浏览缓存
+              </button>
+            </div>
           </div>
         )}
       </section>

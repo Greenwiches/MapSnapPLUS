@@ -122,7 +122,27 @@ export function getStorageDisplayLabel(settings: AppSettings): string {
   return '浏览器 IndexedDB 离线库（默认）';
 }
 
-/** 写入单张离线瓦片 */
+/** 瓦片存储作用域：permanent = 终身离线下载；cache = 临时浏览缓存 */
+export type TileScope = 'permanent' | 'cache';
+
+/** 请求浏览器持久化存储，尽量避免浏览器自动清理离线地图 */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) return true;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function tileDirName(scope: TileScope): string {
+  return scope === 'permanent' ? 'offline_tiles' : 'browse_cache';
+}
+
+/** 写入单张瓦片（默认临时浏览缓存；离线下载器传入 'permanent' 终身保留） */
 export async function putTileBlob(
   layerId: string,
   z: number,
@@ -130,14 +150,16 @@ export async function putTileBlob(
   y: number,
   ext: string,
   blob: Blob,
-  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>,
+  scope: TileScope = 'cache'
 ): Promise<void> {
   const key = tileKey(layerId, z, x, y);
   const safeExt = ext || 'png';
+  const pinned: 0 | 1 = scope === 'permanent' ? 1 : 0;
 
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
-    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`;
+    const path = `${cfg.basePath}/${tileDirName(scope)}/${layerId}/${z}/${x}/${y}.${safeExt}`;
     const b64 = arrayBufferToBase64(await blob.arrayBuffer());
     await Filesystem.writeFile({
       path,
@@ -148,12 +170,12 @@ export async function putTileBlob(
     return;
   }
 
-  // 若用户在桌面端选定了本地文件夹，同步写入文件夹副本
+  // 若用户在桌面端选定了本地文件夹，同步写入对应目录副本
   if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
     try {
       const dir = await getNestedDir(
         webDirHandle,
-        ['tiles', layerId, String(z), String(x)],
+        [tileDirName(scope), layerId, String(z), String(x)],
         true
       );
       const fh = await dir.getFileHandle(`${y}.${safeExt}`, { create: true });
@@ -162,6 +184,14 @@ export async function putTileBlob(
       await writable.close();
     } catch {
       // 句柄失效或权限撤销时回退 IndexedDB，不阻塞下载
+    }
+  }
+
+  // 绝不允许临时浏览缓存覆盖/降级已永久下载的瓦片
+  if (scope === 'cache') {
+    const existing = await db.tileBlobs.get(key);
+    if (existing?.pinned === 1) {
+      return;
     }
   }
 
@@ -174,11 +204,12 @@ export async function putTileBlob(
     ext: safeExt,
     blob,
     sizeBytes: blob.size,
+    pinned,
     updatedAt: Date.now(),
   });
 }
 
-/** 读取单张离线瓦片 */
+/** 读取单张离线瓦片（按优先级：永久离线区 → 临时浏览缓存 → 旧版 tiles 目录） */
 export async function getTileBlob(
   layerId: string,
   z: number,
@@ -191,37 +222,119 @@ export async function getTileBlob(
 
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
-    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`;
-    try {
-      const res = await Filesystem.readFile({ path, directory: cfg.directory });
-      if (typeof res.data === 'string') {
-        return base64ToBlob(res.data, extToMime(safeExt));
+    const candidates = [
+      `${cfg.basePath}/offline_tiles/${layerId}/${z}/${x}/${y}.${safeExt}`,
+      `${cfg.basePath}/browse_cache/${layerId}/${z}/${x}/${y}.${safeExt}`,
+      `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`,
+    ];
+    for (const path of candidates) {
+      try {
+        const res = await Filesystem.readFile({ path, directory: cfg.directory });
+        const blob =
+          typeof res.data === 'string'
+            ? base64ToBlob(res.data, extToMime(safeExt))
+            : res.data;
+        if (blob && blob.size > 100) return blob;
+      } catch {
+        // continue checking next location
       }
-      return res.data;
-    } catch {
-      return null;
     }
+    return null;
   }
 
   const key = tileKey(layerId, z, x, y);
   const rec = await db.tileBlobs.get(key);
-  if (rec?.blob) return rec.blob;
+  if (rec?.blob && rec.blob.size > 100) return rec.blob;
 
   if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
-    try {
-      const dir = await getNestedDir(
-        webDirHandle,
-        ['tiles', layerId, String(z), String(x)],
-        false
-      );
-      const fh = await dir.getFileHandle(`${y}.${safeExt}`, { create: false });
-      return await fh.getFile();
-    } catch {
-      return null;
+    for (const folder of ['offline_tiles', 'browse_cache', 'tiles']) {
+      try {
+        const dir = await getNestedDir(
+          webDirHandle,
+          [folder, layerId, String(z), String(x)],
+          false
+        );
+        const fh = await dir.getFileHandle(`${y}.${safeExt}`, { create: false });
+        const file = await fh.getFile();
+        if (file.size > 100) return file;
+      } catch {
+        // try next
+      }
     }
   }
 
   return null;
+}
+
+/** 仅查询“永久离线区”中该瓦片的字节数（不存在返回 null） */
+export async function getPermanentTileBlobSize(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<number | null> {
+  const safeExt = ext || 'png';
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const path = `${cfg.basePath}/offline_tiles/${layerId}/${z}/${x}/${y}.${safeExt}`;
+    try {
+      const info = await Filesystem.stat({ path, directory: cfg.directory });
+      return typeof info.size === 'number' && info.size > 100 ? info.size : null;
+    } catch {
+      return null;
+    }
+  }
+  const key = tileKey(layerId, z, x, y);
+  const found = await db.tileBlobs.get(key);
+  if (!found || found.pinned !== 1) return null;
+  const size = found.sizeBytes || found.blob?.size || 0;
+  return size > 100 ? size : null;
+}
+
+/** 若临时浏览缓存中已有有效瓦片，直接 0 网络请求晋升为永久离线瓦片 */
+export async function promoteCacheTileToPermanent(
+  layerId: string,
+  z: number,
+  x: number,
+  y: number,
+  ext: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<number | null> {
+  const safeExt = ext || 'png';
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const srcCandidates = [
+      `${cfg.basePath}/browse_cache/${layerId}/${z}/${x}/${y}.${safeExt}`,
+      `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`,
+    ];
+    for (const srcPath of srcCandidates) {
+      try {
+        const res = await Filesystem.readFile({ path: srcPath, directory: cfg.directory });
+        const blob =
+          typeof res.data === 'string'
+            ? base64ToBlob(res.data, extToMime(safeExt))
+            : res.data;
+        if (blob && blob.size > 100) {
+          await putTileBlob(layerId, z, x, y, safeExt, blob, settings, 'permanent');
+          return blob.size;
+        }
+      } catch {
+        // continue
+      }
+    }
+    return null;
+  }
+
+  const key = tileKey(layerId, z, x, y);
+  const found = await db.tileBlobs.get(key);
+  if (!found?.blob || found.blob.size <= 100) return null;
+  const size = found.sizeBytes || found.blob.size;
+  if (found.pinned !== 1) {
+    await db.tileBlobs.put({ ...found, pinned: 1, updatedAt: Date.now() });
+  }
+  return size;
 }
 
 /** 判断瓦片是否已缓存（供断点续传快速跳过） */
@@ -236,7 +349,7 @@ export async function hasTileBlob(
   return (await getTileBlobSize(layerId, z, x, y, ext, settings)) !== null;
 }
 
-/** 查询已缓存瓦片真实字节数（不存在返回 null，供断点续传准确累加体积） */
+/** 查询已缓存瓦片真实字节数（不存在返回 null，优先查永久区） */
 export async function getTileBlobSize(
   layerId: string,
   z: number,
@@ -245,15 +358,23 @@ export async function getTileBlobSize(
   ext: string,
   settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<number | null> {
+  const safeExt = ext || 'png';
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
-    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${ext || 'png'}`;
-    try {
-      const info = await Filesystem.stat({ path, directory: cfg.directory });
-      return typeof info.size === 'number' ? info.size : 0;
-    } catch {
-      return null;
+    const candidates = [
+      `${cfg.basePath}/offline_tiles/${layerId}/${z}/${x}/${y}.${safeExt}`,
+      `${cfg.basePath}/browse_cache/${layerId}/${z}/${x}/${y}.${safeExt}`,
+      `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${safeExt}`,
+    ];
+    for (const path of candidates) {
+      try {
+        const info = await Filesystem.stat({ path, directory: cfg.directory });
+        if (typeof info.size === 'number' && info.size > 100) return info.size;
+      } catch {
+        // continue
+      }
     }
+    return null;
   }
   const key = tileKey(layerId, z, x, y);
   const found = await db.tileBlobs.get(key);
@@ -261,18 +382,20 @@ export async function getTileBlobSize(
   return found.sizeBytes || found.blob?.size || 0;
 }
 
-/** 删除单张瓦片 */
+/** 删除单张瓦片（默认仅删除永久离线区对应瓦片） */
 export async function deleteTileBlob(
   layerId: string,
   z: number,
   x: number,
   y: number,
   ext: string,
-  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>,
+  scope: TileScope = 'permanent'
 ): Promise<void> {
+  const safeExt = ext || 'png';
   if (Capacitor.isNativePlatform()) {
     const cfg = getNativeDirConfig(settings);
-    const path = `${cfg.basePath}/tiles/${layerId}/${z}/${x}/${y}.${ext || 'png'}`;
+    const path = `${cfg.basePath}/${tileDirName(scope)}/${layerId}/${z}/${x}/${y}.${safeExt}`;
     try {
       await Filesystem.deleteFile({ path, directory: cfg.directory });
     } catch {
@@ -436,10 +559,14 @@ async function statDirRecursive(
   return { count, bytes };
 }
 
-/** 获取离线存储统计（Android 原生递归统计 Filesystem 目录，Web 统计 IndexedDB） */
+/** 获取离线存储统计（严格区分永久离线地图与临时浏览缓存） */
 export async function getStorageSummary(
   settings?: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<{
+  permanentTileCount: number;
+  permanentTileBytes: number;
+  cacheTileCount: number;
+  cacheTileBytes: number;
   tileCount: number;
   tileBytes: number;
   photoCount: number;
@@ -447,23 +574,39 @@ export async function getStorageSummary(
 }> {
   if (Capacitor.isNativePlatform() && settings) {
     const cfg = getNativeDirConfig(settings);
-    const [tiles, photos] = await Promise.all([
+    const [perm, cache, legacy, photos] = await Promise.all([
+      statDirRecursive(cfg.directory, `${cfg.basePath}/offline_tiles`),
+      statDirRecursive(cfg.directory, `${cfg.basePath}/browse_cache`),
       statDirRecursive(cfg.directory, `${cfg.basePath}/tiles`),
       statDirRecursive(cfg.directory, `${cfg.basePath}/photos`),
     ]);
+    const cacheTileCount = cache.count + legacy.count;
+    const cacheTileBytes = cache.bytes + legacy.bytes;
     return {
-      tileCount: tiles.count,
-      tileBytes: tiles.bytes,
+      permanentTileCount: perm.count,
+      permanentTileBytes: perm.bytes,
+      cacheTileCount,
+      cacheTileBytes,
+      tileCount: perm.count + cacheTileCount,
+      tileBytes: perm.bytes + cacheTileBytes,
       photoCount: photos.count,
       photoBytes: photos.bytes,
     };
   }
 
-  let tileBytes = 0;
-  let tileCount = 0;
+  let permanentTileBytes = 0;
+  let permanentTileCount = 0;
+  let cacheTileBytes = 0;
+  let cacheTileCount = 0;
   await db.tileBlobs.each((rec) => {
-    tileCount++;
-    tileBytes += rec.sizeBytes || rec.blob.size || 0;
+    const sz = rec.sizeBytes || rec.blob.size || 0;
+    if (rec.pinned === 1) {
+      permanentTileCount++;
+      permanentTileBytes += sz;
+    } else {
+      cacheTileCount++;
+      cacheTileBytes += sz;
+    }
   });
   let photoBytes = 0;
   let photoCount = 0;
@@ -471,24 +614,52 @@ export async function getStorageSummary(
     photoCount++;
     photoBytes += rec.sizeBytes || rec.blob.size || 0;
   });
-  return { tileCount, tileBytes, photoCount, photoBytes };
+  return {
+    permanentTileCount,
+    permanentTileBytes,
+    cacheTileCount,
+    cacheTileBytes,
+    tileCount: permanentTileCount + cacheTileCount,
+    tileBytes: permanentTileBytes + cacheTileBytes,
+    photoCount,
+    photoBytes,
+  };
 }
 
-/** 清空本地瓦片缓存（Android 原生同步清理 Filesystem tiles 目录） */
-export async function clearAllTileCache(
+/** 仅清理临时浏览缓存（100% 保护永久下载的离线地图瓦片） */
+export async function clearBrowseTileCache(
   settings?: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
 ): Promise<void> {
   if (Capacitor.isNativePlatform() && settings) {
     const cfg = getNativeDirConfig(settings);
-    try {
-      await Filesystem.rmdir({
-        path: `${cfg.basePath}/tiles`,
-        directory: cfg.directory,
-        recursive: true,
-      });
-    } catch {
-      // 目录不存在时忽略
+    for (const folder of ['browse_cache', 'tiles']) {
+      try {
+        await Filesystem.rmdir({
+          path: `${cfg.basePath}/${folder}`,
+          directory: cfg.directory,
+          recursive: true,
+        });
+      } catch {
+        // 目录不存在时忽略
+      }
     }
+    return;
   }
-  await db.tileBlobs.clear();
+
+  const keysToDelete: string[] = [];
+  await db.tileBlobs.each((rec) => {
+    if (rec.pinned !== 1) {
+      keysToDelete.push(rec.key);
+    }
+  });
+  if (keysToDelete.length > 0) {
+    await db.tileBlobs.bulkDelete(keysToDelete);
+  }
+}
+
+/** 兼容旧调用方：默认仅清理临时浏览缓存，不再误删终身离线地图 */
+export async function clearAllTileCache(
+  settings?: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  await clearBrowseTileCache(settings);
 }

@@ -16,6 +16,8 @@ export function MapCanvas() {
   const pois = useAppStore((s) => s.pois);
   const activeTripId = useAppStore((s) => s.activeTripId);
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
+  const activePoiEnrichment = useAppStore((s) => s.activePoiEnrichment);
+  const pickRoutePointMode = useAppStore((s) => s.pickRoutePointMode);
   const cachedRoutes = useAppStore((s) => s.cachedRoutes);
   const routeMode = useAppStore((s) => s.routeMode);
   const previewCandidate = useAppStore((s) => s.previewCandidate);
@@ -27,8 +29,10 @@ export function MapCanvas() {
   const mapCommand = useAppStore((s) => s.mapCommand);
 
   const setSelectedPoiId = useAppStore((s) => s.setSelectedPoiId);
+  const selectRelatedGate = useAppStore((s) => s.selectRelatedGate);
   const selectSingleRouteOption = useAppStore((s) => s.selectSingleRouteOption);
-  const selectActiveTripRouteOption = useAppStore((s) => s.selectActiveTripRouteOption);
+  const openTripRouteInspector = useAppStore((s) => s.openTripRouteInspector);
+  const handleMapPickedRoutePoint = useAppStore((s) => s.handleMapPickedRoutePoint);
   const setPendingPin = useAppStore((s) => s.setPendingPin);
   const setPendingBbox = useAppStore((s) => s.setPendingBbox);
   const setDrawBoxMode = useAppStore((s) => s.setDrawBoxMode);
@@ -40,19 +44,26 @@ export function MapCanvas() {
     if (!containerRef.current) return;
     const controller = new MapController(containerRef.current, settings, {
       onSelectPoi: (id) => setSelectedPoiId(id),
+      onSelectPreviewPoi: () => {
+        // 预览点详情卡在有 previewCandidate 时已展开，此处仅确保面板收起
+        useAppStore.setState({ panelOpen: false, drawerExpanded: 'collapsed' });
+      },
+      onSelectGate: (gate) => selectRelatedGate(gate),
       onSelectRouteOption: (optionId, scope) => {
         if (scope === 'preview') {
-          selectSingleRouteOption(optionId);
+          if (optionId) selectSingleRouteOption(optionId);
         } else {
-          void selectActiveTripRouteOption(optionId);
+          // 点击地图上任意行程路线或标签 → 立即展开具体路线详情卡并切换对应方案
+          void openTripRouteInspector(optionId);
         }
       },
+      onPickRoutePoint: (coord) => void handleMapPickedRoutePoint(coord),
       onLongPressMap: (coord) =>
         setPendingPin({ lonWgs84: coord.lon, latWgs84: coord.lat }),
       onBoxDrawn: (bbox) => {
         setPendingBbox(bbox);
         setDrawBoxMode(false);
-        showToast('已框选离线区域，调整缩放级别即可下载', 'success');
+        showToast('已框选离线区域，调整缩放级别即可永久下载', 'success');
       },
       onViewChange: (center, zoom, rotation) => setMapViewState(center, zoom, rotation),
     });
@@ -117,6 +128,7 @@ export function MapCanvas() {
         totalDistanceM: opt.distanceM,
         totalDurationS: opt.durationS,
         segments: opt.segments,
+        selectedOptionId: opt.id,
         isSinglePoint: true,
         updatedAt: Date.now(),
       };
@@ -127,7 +139,7 @@ export function MapCanvas() {
         return {
           id: o.id,
           label: o.label,
-          shortLabel: isSel ? `主选 · ${dur} · ${km}km` : `方案${idx + 1} · ${dur}`,
+          shortLabel: isSel ? `当前 · ${dur} · ${km}km` : `方案${idx + 1} · ${dur}`,
           segments: o.segments,
           selected: isSel,
         };
@@ -162,6 +174,14 @@ export function MapCanvas() {
   ]);
 
   useEffect(() => {
+    controllerRef.current?.syncEnrichment(activePoiEnrichment);
+  }, [activePoiEnrichment, activeBaseDatum]);
+
+  useEffect(() => {
+    controllerRef.current?.setPickRoutePointActive(Boolean(pickRoutePointMode));
+  }, [pickRoutePointMode]);
+
+  useEffect(() => {
     controllerRef.current?.syncGps(gpsPosition);
   }, [gpsPosition, activeBaseDatum]);
 
@@ -193,7 +213,9 @@ export function MapCanvas() {
   return (
     <div
       ref={containerRef}
-      className={`w-full h-full relative bg-[#eae3d2] ${drawBoxMode ? 'cursor-crosshair' : ''}`}
+      className={`w-full h-full relative bg-[#eae3d2] ${
+        drawBoxMode || pickRoutePointMode ? 'cursor-crosshair' : ''
+      }`}
       aria-label="主地图画布"
     />
   );

@@ -79,7 +79,7 @@ export function ManualPinModal() {
         <div className="px-5 py-3.5 border-b border-[#1c2420]/10 flex items-center justify-between">
           <div className="flex items-center gap-2 font-editorial text-sm font-bold text-[#1c2420]">
             <MapPinPlus className="w-4 h-4 text-[#d95d39]" />
-            <span>位置信息与手动扎针</span>
+            <span>位置信息与手动添加标点</span>
           </div>
           <button
             type="button"

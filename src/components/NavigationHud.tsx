@@ -216,7 +216,7 @@ export function NavigationHud() {
                   }}
                   className="atlas-press px-3 py-1 rounded-full bg-[#f6f2e9] text-[#1e5641] text-[11px] font-bold"
                 >
-                  盖章打卡
+                  标记已到
                 </button>
               )}
               <button

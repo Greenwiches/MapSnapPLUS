@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -15,6 +15,7 @@ import {
 import { computePoisBbox, estimateDownloadStats, formatBytes } from '../geo/tileMath';
 import { saveExportFile } from '../storage/blobAdapter';
 import {
+  analyzeRegionCoverage,
   exportOfflineRegionArchive,
   importOfflineRegionArchive,
 } from '../storage/tileDownloader';
@@ -67,6 +68,34 @@ export function OfflinePanel() {
     return estimateDownloadStats(pendingBbox, minZoom, maxZoom, avgKbs);
   }, [pendingBbox, effectiveLayerIds.length, selectedLayers, minZoom, maxZoom]);
 
+  const [coverage, setCoverage] = useState<{
+    totalTiles: number;
+    alreadyPermanentCount: number;
+    needDownloadCount: number;
+    truncated: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingBbox || effectiveLayerIds.length === 0) {
+      setCoverage(null);
+      return;
+    }
+    let cancelled = false;
+    void analyzeRegionCoverage(
+      pendingBbox,
+      minZoom,
+      maxZoom,
+      effectiveLayerIds,
+      layers,
+      settings
+    ).then((res) => {
+      if (!cancelled) setCoverage(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingBbox, minZoom, maxZoom, effectiveLayerIds.join(','), layers, settings, offlineRegions.length]);
+
   const exceedsCompliance =
     hasRestricted &&
     (maxZoom > RESTRICTED_MAX_ZOOM ||
@@ -81,21 +110,21 @@ export function OfflinePanel() {
   const handleUseTripBbox = () => {
     const bbox = computePoisBbox(tripPois, bufferKm);
     if (!bbox) {
-      showToast('当前图志暂无站点，请先扎针或使用地图拉框', 'error');
+      showToast('当前行程暂无地点，请先收藏地点或使用地图拉框', 'error');
       return;
     }
     setDrawBoxMode(false);
     setPendingBbox(bbox);
     fitToBbox(bbox);
     if (!regionName) {
-      setRegionName(`${activeTrip?.name ?? '图志'}离线包`);
+      setRegionName(`${activeTrip?.name ?? '行程'}离线包`);
     }
-    showToast(`已生成外扩 ${bufferKm} km 的图幅范围`, 'success');
+    showToast(`已生成外扩 ${bufferKm} km 的下载范围`, 'success');
   };
 
   const handleStartDownload = async () => {
     if (!pendingBbox) {
-      showToast('请先圈选下载图幅', 'error');
+      showToast('请先圈选下载范围', 'error');
       return;
     }
     if (effectiveLayerIds.length === 0) {
@@ -110,7 +139,7 @@ export function OfflinePanel() {
       return;
     }
     await createAndStartOfflineRegion({
-      name: regionName || `${activeTrip?.name ?? '图幅'} Z${minZoom}-${maxZoom}`,
+      name: regionName || `${activeTrip?.name ?? '离线地图'} Z${minZoom}-${maxZoom}`,
       layerIds: effectiveLayerIds,
       bboxWgs84: pendingBbox,
       minZoom,
@@ -154,14 +183,14 @@ export function OfflinePanel() {
     <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-4 bg-[#f6f2e9]">
       <section className="rounded-[24px] bg-[#eae3d2] p-3.5 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold text-[#1c2420]">封存新离线图幅</h3>
+          <h3 className="text-xs font-bold text-[#1c2420]">下载新离线地图（终身保留）</h3>
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
             className="text-[11px] font-semibold text-[#1e5641] hover:underline inline-flex items-center gap-1"
           >
             <Upload className="w-3 h-3" />
-            导入归档
+            导入离线包
           </button>
           <input
             ref={importInputRef}
@@ -190,7 +219,7 @@ export function OfflinePanel() {
             }`}
           >
             <BoxSelect className="w-3.5 h-3.5" />
-            <span>{drawBoxMode ? '框选中…' : '图上拉框'}</span>
+            <span>{drawBoxMode ? '框选中…' : '地图拉框'}</span>
           </button>
           <button
             type="button"
@@ -198,7 +227,7 @@ export function OfflinePanel() {
             className="atlas-press flex items-center justify-center gap-1.5 py-2 rounded-2xl text-xs font-semibold bg-[#f6f2e9] text-[#1c2420] hover:bg-white"
           >
             <Route className="w-3.5 h-3.5 text-[#d95d39]" />
-            <span>沿图志生成</span>
+            <span>按行程生成</span>
           </button>
         </div>
 
@@ -222,12 +251,12 @@ export function OfflinePanel() {
           type="text"
           value={regionName}
           onChange={(e) => setRegionName(e.target.value)}
-          placeholder="离线图幅名称（可选）"
+          placeholder="离线地图名称（可选）"
           className="w-full text-xs bg-[#f6f2e9] text-[#1c2420] placeholder:text-[#7c837c] rounded-xl px-3 py-2 outline-none"
         />
 
         <div className="space-y-1.5">
-          <span className="text-[11px] font-medium text-[#5f6862]">封存图层</span>
+          <span className="text-[11px] font-medium text-[#5f6862]">选择下载图层</span>
           <div className="flex flex-wrap gap-1.5">
             {layers.map((l) => {
               const checked = effectiveLayerIds.includes(l.id);
@@ -309,14 +338,20 @@ export function OfflinePanel() {
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             )}
             <div>
-              预计 <b className="font-instrument">{estimate.totalTiles.toLocaleString()}</b> 张，约{' '}
+              预计共 <b className="font-instrument">{estimate.totalTiles.toLocaleString()}</b> 张，约{' '}
               <b className="font-instrument">{formatBytes(estimate.estimatedBytes)}</b>
               {exceedsCompliance && '（超出 OSM/Esri 合规上限）'}
+              {coverage && coverage.alreadyPermanentCount > 0 && (
+                <div className="mt-0.5 text-[10.5px] text-[#1e5641]">
+                  其中 <b className="font-instrument">{coverage.alreadyPermanentCount}</b> 张已永久下载将自动跳过
+                  {coverage.truncated ? '（仅统计前部分）' : `，本次仅需下载 ${coverage.needDownloadCount} 张`}
+                </div>
+              )}
             </div>
           </div>
         ) : (
           <p className="text-[11px] text-[#5f6862]">
-            超出已缓存级别放大时，系统会自动裁剪上级瓦片平滑顶替（Overzoom）。
+            离线下载的瓦片独立永久保存，清理浏览缓存不会删除；重复下载重叠区域会自动跳过已有瓦片。
           </p>
         )}
 
@@ -328,7 +363,9 @@ export function OfflinePanel() {
             className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold disabled:opacity-40"
           >
             <Download className="w-3.5 h-3.5" />
-            封存至本地
+            {coverage && !coverage.truncated && coverage.needDownloadCount === 0 && coverage.totalTiles > 0
+              ? '该区域已全部下载（跳过重复下载）'
+              : '开始永久下载'}
           </button>
           {pendingBbox && (
             <button
@@ -344,10 +381,10 @@ export function OfflinePanel() {
 
       <section className="space-y-2">
         <h3 className="text-xs font-bold text-[#1c2420]">
-          已封存图幅 ({offlineRegions.length})
+          已下载离线地图 ({offlineRegions.length})
         </h3>
         {offlineRegions.length === 0 ? (
-          <p className="text-xs text-[#5f6862] py-4 text-center">暂无离线图幅档案</p>
+          <p className="text-xs text-[#5f6862] py-4 text-center">暂无已下载的离线地图</p>
         ) : (
           <div className="space-y-2">
             {offlineRegions.map((r) => {
@@ -363,6 +400,7 @@ export function OfflinePanel() {
                       <p className="text-[10.5px] font-instrument text-[#5f6862]">
                         Z{r.minZoom}–Z{r.maxZoom} · {r.downloadedCount}/{r.tileCount} ·{' '}
                         {formatBytes(r.sizeBytes)}
+                        {(r.skippedCount ?? 0) > 0 ? ` · 跳过 ${r.skippedCount}` : ''}
                       </p>
                     </div>
                     <span
@@ -377,9 +415,9 @@ export function OfflinePanel() {
                       }`}
                     >
                       {r.status === 'completed'
-                        ? '已封存'
+                        ? '已永久保存'
                         : r.status === 'downloading'
-                        ? '封存中'
+                        ? '下载中'
                         : r.status === 'error'
                         ? '异常'
                         : '已暂停'}
@@ -438,7 +476,7 @@ export function OfflinePanel() {
                       onClick={() =>
                         openConfirm({
                           title: `移除离线包「${r.name}」？`,
-                          description: `将清理未与其他图幅共享的离线瓦片（约 ${formatBytes(r.sizeBytes)}）。`,
+                          description: `将清理未与其他离线区域共享的离线瓦片（约 ${formatBytes(r.sizeBytes)}）。`,
                           confirmLabel: '确认移除',
                           danger: true,
                           onConfirm: () => removeOfflineRegion(r.id),
