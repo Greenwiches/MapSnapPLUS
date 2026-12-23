@@ -150,18 +150,18 @@ export default function ExportPanel() {
   };
 
   return (
-    <div className="h-full overflow-y-auto thin-scroll px-3 py-3 space-y-4">
+    <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-5 bg-[#f6f2e9]">
       {/* 1. 导出至 ArcGIS */}
       <section className="space-y-2.5">
-        <h3 className="text-xs font-bold text-slate-800">导出至 ArcGIS（统一 WGS-84）</h3>
-        <div className="grid grid-cols-2 gap-2">
+        <h3 className="text-xs font-bold text-[#1c2420]">导出至 ArcGIS（统一 WGS-84）</h3>
+        <div className="atlas-segmented grid grid-cols-2 gap-1">
           <button
             type="button"
             onClick={() => setScope('active')}
-            className={`py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+            className={`atlas-press py-2 px-3 rounded-[13px] text-xs font-semibold ${
               scope === 'active'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200'
+                ? 'bg-[#f6f2e9] text-[#1c2420] shadow-sm'
+                : 'text-[#5f6862] hover:text-[#1c2420]'
             }`}
           >
             当前行程 ({pois.filter((p) => p.tripId === activeTripId).length})
@@ -169,24 +169,27 @@ export default function ExportPanel() {
           <button
             type="button"
             onClick={() => setScope('all')}
-            className={`py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+            className={`atlas-press py-2 px-3 rounded-[13px] text-xs font-semibold ${
               scope === 'all'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200'
+                ? 'bg-[#f6f2e9] text-[#1c2420] shadow-sm'
+                : 'text-[#5f6862] hover:text-[#1c2420]'
             }`}
           >
             全部收藏 ({pois.length})
           </button>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-[#1c2420] cursor-pointer px-1">
           <input
             type="checkbox"
             checked={settings.exportIncludeRoutes}
             onChange={(e) => void updateSettings({ exportIncludeRoutes: e.target.checked })}
-            className="accent-sky-600"
+            className="accent-[#1e5641]"
           />
-          <span>同时导出缓存路线折线 ({targetRoutes.length} 条)</span>
+          <span>
+            同时导出缓存路线折线 (
+            <span className="font-instrument">{targetRoutes.length}</span> 条)
+          </span>
         </label>
 
         <div className="space-y-1.5">
@@ -195,30 +198,45 @@ export default function ExportPanel() {
               key={opt.value}
               type="button"
               onClick={() => setFormat(opt.value)}
-              className={`w-full text-left rounded-xl border p-2.5 transition ${
+              className={`atlas-press w-full text-left rounded-2xl p-3 transition ${
                 format === opt.value
-                  ? 'border-sky-500 bg-sky-50/70'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'bg-[#1e5641] text-[#f6f2e9]'
+                  : 'bg-[#eae3d2]/75 text-[#1c2420] hover:bg-[#eae3d2]'
               }`}
             >
-              <div className="text-xs font-bold text-slate-900">{opt.title}</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold">{opt.title}</div>
+                <span
+                  className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
+                    format === opt.value
+                      ? 'border-[#f6f2e9] bg-[#d95d39]'
+                      : 'border-[#8c928c]'
+                  }`}
+                />
+              </div>
+              <div
+                className={`text-[11px] mt-1 leading-relaxed ${
+                  format === opt.value ? 'text-[#f6f2e9]/80' : 'text-[#5f6862]'
+                }`}
+              >
+                {opt.desc}
+              </div>
             </button>
           ))}
         </div>
 
-        <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 flex items-center justify-between gap-2">
+        <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[10px] text-slate-400">当前文件存放位置</div>
-            <div className="text-xs font-medium text-slate-700 truncate flex items-center gap-1 mt-0.5">
-              <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="truncate">{getStorageDisplayLabel(settings)}</span>
+            <div className="text-[10px] text-[#5f6862] tracking-wide">当前文件存放位置</div>
+            <div className="text-xs font-semibold text-[#1c2420] truncate flex items-center gap-1.5 mt-0.5">
+              <FolderOpen className="w-3.5 h-3.5 text-[#1e5641] shrink-0" />
+              <span className="truncate font-instrument">{getStorageDisplayLabel(settings)}</span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
-            className="shrink-0 text-[11px] font-semibold text-sky-700 hover:underline"
+            className="atlas-press shrink-0 text-[11px] font-semibold text-[#1e5641] bg-[#1e5641]/12 hover:bg-[#1e5641]/20 px-2.5 py-1 rounded-full"
           >
             修改路径
           </button>
@@ -229,7 +247,7 @@ export default function ExportPanel() {
             type="button"
             disabled={exporting || targetPois.length === 0}
             onClick={() => void handleExport(false)}
-            className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition disabled:opacity-45"
+            className="atlas-press w-full flex items-center justify-center gap-1.5 py-3 rounded-full bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold disabled:opacity-45"
           >
             <FileOutput className="w-4 h-4" />
             <span>{exporting ? '正在生成文件...' : `导出 ${targetPois.length} 个点位`}</span>
@@ -239,7 +257,7 @@ export default function ExportPanel() {
               type="button"
               disabled={exporting || targetPois.length === 0}
               onClick={() => void handleExport(true)}
-              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-45"
+              className="atlas-press w-full flex items-center justify-center gap-1.5 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] text-xs font-semibold disabled:opacity-45"
             >
               <Share2 className="w-4 h-4" />
               <span>导出并系统分享</span>
@@ -249,23 +267,23 @@ export default function ExportPanel() {
       </section>
 
       {/* 2. 从 ArcGIS / 外部文件反向导入 */}
-      <section className="space-y-2 pt-3 border-t border-slate-200">
-        <h3 className="text-xs font-bold text-slate-800">反向导入点位（GeoJSON / KML / CSV）</h3>
-        <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+      <section className="space-y-2.5 pt-4 border-t border-[#1c2420]/10">
+        <h3 className="text-xs font-bold text-[#1c2420]">反向导入点位（GeoJSON / KML / CSV）</h3>
+        <label className="flex items-center gap-2 text-[11px] text-[#5f6862] cursor-pointer">
           <input
             type="checkbox"
             checked={assumeGcj02}
             onChange={(e) => setAssumeGcj02(e.target.checked)}
-            className="accent-orange-500"
+            className="accent-[#d95d39]"
           />
           <span>源文件为高德火星坐标 (GCJ-02)，导入时自动纠偏转 WGS-84</span>
         </label>
         <button
           type="button"
           onClick={() => geoInputRef.current?.click()}
-          className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+          className="atlas-press w-full flex items-center justify-center gap-1.5 py-2.5 rounded-2xl border border-dashed border-[#1c2420]/25 bg-[#eae3d2]/45 hover:bg-[#eae3d2] text-[#1c2420] text-xs font-semibold"
         >
-          <FileInput className="w-4 h-4 text-orange-500" />
+          <FileInput className="w-4 h-4 text-[#d95d39]" />
           选择 GeoJSON / KML / CSV 导入到当前行程
         </button>
         <input
@@ -278,16 +296,17 @@ export default function ExportPanel() {
       </section>
 
       {/* 3. 全量备份与恢复 */}
-      <section className="space-y-2 pt-3 border-t border-slate-200">
-        <h3 className="text-xs font-bold text-slate-800">全量数据备份与恢复（防清缓存丢失）</h3>
-        <p className="text-[11px] text-slate-500 leading-relaxed">
-          将所有行程、永久 POI、缓存路线、自定义图层与现场照片打包为 <code>.mapsnap.zip</code>（默认脱敏 API Key）。
+      <section className="space-y-2.5 pt-4 border-t border-[#1c2420]/10">
+        <h3 className="text-xs font-bold text-[#1c2420]">全量数据备份与恢复（防清缓存丢失）</h3>
+        <p className="text-[11px] text-[#5f6862] leading-relaxed">
+          将所有行程、永久 POI、缓存路线、自定义图层与现场照片打包为{' '}
+          <code className="font-instrument text-[#1e5641]">.mapsnap.zip</code>（默认脱敏 API Key）。
         </p>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => void handleFullBackup()}
-            className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+            className="atlas-press flex items-center justify-center gap-1.5 py-2.5 rounded-full bg-[#1c2420] hover:bg-[#2c3832] text-[#f6f2e9] text-xs font-semibold"
           >
             <DatabaseBackup className="w-3.5 h-3.5" />
             <span>全量备份</span>
@@ -295,7 +314,7 @@ export default function ExportPanel() {
           <button
             type="button"
             onClick={() => backupInputRef.current?.click()}
-            className="flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+            className="atlas-press flex items-center justify-center gap-1.5 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] text-xs font-semibold"
           >
             <ArchiveRestore className="w-3.5 h-3.5" />
             <span>恢复备份</span>

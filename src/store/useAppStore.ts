@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { isRouteStale } from '../geo/routeState';
 import { optimizePoiOrder } from '../geo/tsp';
 import { planAmapRoute, planAmapSingleRoute } from '../services/amap';
-import { buildDemoPois } from '../services/demoData';
+import { buildDemoMultiRoute, buildDemoPois } from '../services/demoData';
 import { DEFAULT_LAYERS } from '../services/wmts';
 import { deletePhotoBlob, putPhotoBlob } from '../storage/blobAdapter';
 import {
@@ -160,6 +160,7 @@ export interface AppState {
 
   setRouteMode: (mode: RouteMode) => void;
   planActiveTripRoute: (useGpsOrigin?: boolean) => Promise<void>;
+  selectActiveTripRouteOption: (optionId: string) => Promise<void>;
   clearActiveTripRoute: () => Promise<void>;
 
   openSingleRoutePreview: (
@@ -745,6 +746,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast('已清除当前模式缓存路线', 'info');
   },
 
+  selectActiveTripRouteOption: async (optionId) => {
+    const { activeTripId, routeMode, cachedRoutes } = get();
+    const route = cachedRoutes.find((r) => r.id === `route_${activeTripId}_${routeMode}`);
+    if (!route?.alternatives?.length) return;
+    const chosen = route.alternatives.find((o) => o.id === optionId);
+    if (!chosen) return;
+    const updated: CachedRoute = {
+      ...route,
+      selectedOptionId: chosen.id,
+      totalDistanceM: chosen.distanceM,
+      totalDurationS: chosen.durationS,
+      segments: chosen.segments,
+      transitSummary: chosen.transitSummary,
+      updatedAt: Date.now(),
+    };
+    await db.cachedRoutes.put(updated);
+    set((s) => ({
+      cachedRoutes: s.cachedRoutes.map((r) => (r.id === updated.id ? updated : r)),
+    }));
+    get().showToast(`已切换至「${chosen.label}」`, 'info');
+  },
+
   openSingleRoutePreview: async (dest, mode = 'walking') => {
     const { gpsPosition, mapCenterWgs84, settings } = get();
     const origin = gpsPosition
@@ -1138,9 +1161,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const tripPois = getActiveTripPoisSorted(pois, activeTripId);
     const demoPois = buildDemoPois(activeTripId, tripPois.length);
     await db.pois.bulkPut(demoPois);
-    set((s) => ({ pois: [...s.pois, ...demoPois] }));
+
+    // 同步载入 3 条不同走向的演示路线，方便未填 Key 时直接体验同屏多路线点击切换
+    const demoRoute = buildDemoMultiRoute(activeTripId, demoPois);
+    if (demoRoute) {
+      await db.cachedRoutes.put(demoRoute);
+      set((s) => ({
+        pois: [...s.pois, ...demoPois],
+        cachedRoutes: [...s.cachedRoutes.filter((r) => r.id !== demoRoute.id), demoRoute],
+        routeMode: 'driving',
+      }));
+    } else {
+      set((s) => ({ pois: [...s.pois, ...demoPois] }));
+    }
     get().fitToActivePois();
-    get().showToast('已载入广州一日游示例点位（5 个永久收藏点）', 'success');
+    get().showToast('已载入广州示例与 3 条演示路线（点地图路线可切换）', 'success');
   },
 
   clearDemoPois: async () => {

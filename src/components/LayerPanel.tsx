@@ -73,16 +73,15 @@ export function LayerPanel() {
   };
 
   return (
-    <div className="h-full overflow-y-auto thin-scroll px-3 py-3 space-y-4">
-      {/* 底图单选 */}
+    <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-5 bg-[#f6f2e9]">
       <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-700">底图选择（单选）</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-[#1c2420]">底图图幅（单选）</h3>
           {!settings.tiandituToken.trim() ? (
             <button
               type="button"
               onClick={() => openTab('settings')}
-              className="text-[10px] font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded"
+              className="atlas-press text-[10px] font-semibold text-[#6d460d] bg-[#b88028]/16 hover:bg-[#b88028]/24 px-2.5 py-0.5 rounded-full"
             >
               填天地图 Token 解锁中文注记
             </button>
@@ -90,9 +89,9 @@ export function LayerPanel() {
             <button
               type="button"
               onClick={() => void activateTiandituDefault()}
-              className="text-[10px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded"
+              className="atlas-press text-[10px] font-semibold text-[#1e5641] bg-[#1e5641]/14 hover:bg-[#1e5641]/22 px-2.5 py-0.5 rounded-full"
             >
-              一键切天地图中文
+              切天地图中文
             </button>
           )}
         </div>
@@ -100,10 +99,10 @@ export function LayerPanel() {
           {baseLayers.map((l) => (
             <div
               key={l.id}
-              className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition ${
+              className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
                 l.visible
-                  ? 'border-sky-500 bg-sky-50/70'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'bg-[#1e5641] text-[#f6f2e9]'
+                  : 'bg-[#eae3d2]/75 text-[#1c2420] hover:bg-[#eae3d2]'
               }`}
             >
               <button
@@ -114,11 +113,15 @@ export function LayerPanel() {
                 <div className="flex items-center gap-2">
                   <span
                     className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
-                      l.visible ? 'border-sky-600 bg-sky-600' : 'border-slate-300'
+                      l.visible ? 'border-[#f6f2e9] bg-[#d95d39]' : 'border-[#8c928c]'
                     }`}
                   />
-                  <span className="text-xs font-semibold text-slate-800 truncate">{l.name}</span>
-                  <span className="text-[10px] text-slate-400 uppercase shrink-0">
+                  <span className="text-[13px] font-semibold truncate">{l.name}</span>
+                  <span
+                    className={`text-[9.5px] font-instrument uppercase shrink-0 ml-auto ${
+                      l.visible ? 'text-[#f6f2e9]/75' : 'text-[#5f6862]'
+                    }`}
+                  >
                     {l.protocol} · {l.datum}
                   </span>
                 </div>
@@ -137,7 +140,7 @@ export function LayerPanel() {
                       onConfirm: () => deleteCustomLayer(l.id),
                     })
                   }
-                  className="text-slate-400 hover:text-rose-600 p-1"
+                  className="opacity-70 hover:opacity-100 p-1"
                   title="删除自定义图层"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -148,15 +151,11 @@ export function LayerPanel() {
         </div>
       </section>
 
-      {/* 注记叠加层 */}
       <section className="space-y-2">
-        <h3 className="text-xs font-bold text-slate-700">注记与叠加层（可多选）</h3>
+        <h3 className="text-xs font-bold text-[#1c2420]">注记叠加层（可多选）</h3>
         <div className="space-y-2">
           {overlayLayers.map((l) => (
-            <div
-              key={l.id}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 space-y-1.5"
-            >
+            <div key={l.id} className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -164,11 +163,11 @@ export function LayerPanel() {
                   className="flex items-center gap-2 flex-1 text-left min-w-0"
                 >
                   {l.visible ? (
-                    <Eye className="w-4 h-4 text-sky-600 shrink-0" />
+                    <Eye className="w-4 h-4 text-[#1e5641] shrink-0" />
                   ) : (
-                    <EyeOff className="w-4 h-4 text-slate-400 shrink-0" />
+                    <EyeOff className="w-4 h-4 text-[#7c837c] shrink-0" />
                   )}
-                  <span className="text-xs font-medium text-slate-800 truncate">{l.name}</span>
+                  <span className="text-xs font-semibold text-[#1c2420] truncate">{l.name}</span>
                 </button>
                 {!l.builtin && (
                   <button
@@ -182,7 +181,7 @@ export function LayerPanel() {
                         onConfirm: () => deleteCustomLayer(l.id),
                       })
                     }
-                    className="text-slate-400 hover:text-rose-600 p-1"
+                    className="text-[#7c837c] hover:text-[#b43c2a] p-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -190,7 +189,7 @@ export function LayerPanel() {
               </div>
               {l.visible && (
                 <div className="flex items-center gap-2 pl-6">
-                  <span className="text-[10px] text-slate-500 shrink-0">透明度</span>
+                  <span className="text-[10px] text-[#5f6862] shrink-0">透明度</span>
                   <input
                     type="range"
                     min={0.1}
@@ -198,9 +197,9 @@ export function LayerPanel() {
                     step={0.05}
                     value={l.opacity}
                     onChange={(e) => void setLayerOpacity(l.id, Number(e.target.value))}
-                    className="flex-1 accent-sky-600 h-1"
+                    className="flex-1 accent-[#1e5641] h-1"
                   />
-                  <span className="text-[10px] text-slate-600 w-8 text-right">
+                  <span className="text-[10px] font-instrument text-[#1c2420] w-8 text-right">
                     {Math.round(l.opacity * 100)}%
                   </span>
                 </div>
@@ -210,26 +209,24 @@ export function LayerPanel() {
         </div>
       </section>
 
-      {/* 添加自定义 WMTS / XYZ */}
-      <section className="space-y-2 pt-1 border-t border-slate-100">
+      <section className="space-y-2.5 pt-1">
         <button
           type="button"
           onClick={() => setShowAdd((v) => !v)}
-          className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl border border-dashed border-slate-300 text-xs font-semibold text-slate-700 hover:border-slate-500 hover:bg-slate-50"
+          className="atlas-press w-full flex items-center justify-center gap-1.5 py-2.5 rounded-2xl border border-dashed border-[#1c2420]/25 text-xs font-semibold text-[#1c2420] hover:bg-[#eae3d2]/60"
         >
           <Plus className="w-4 h-4" />
-          <span>{showAdd ? '收起自定义图层表单' : '添加自定义 XYZ / WMTS 图层'}</span>
+          <span>{showAdd ? '收起表单' : '挂载自定义 XYZ / WMTS 图源'}</span>
         </button>
 
         {showAdd && (
           <form
             onSubmit={handleAddLayer}
-            className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5"
+            className="rounded-[22px] bg-[#eae3d2] p-3.5 space-y-2.5"
           >
-            {/* Capabilities 自动解析 */}
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-600">
-                可选：粘贴 OGC WMTS Capabilities 地址自动解析
+              <label className="text-[11px] font-medium text-[#5f6862]">
+                可选：OGC WMTS Capabilities 地址自动解析
               </label>
               <div className="flex gap-1.5">
                 <input
@@ -237,13 +234,13 @@ export function LayerPanel() {
                   value={capUrl}
                   onChange={(e) => setCapUrl(e.target.value)}
                   placeholder="https://.../wmts?REQUEST=GetCapabilities"
-                  className="flex-1 text-xs border border-slate-200 bg-white rounded-lg px-2 py-1.5 outline-none"
+                  className="flex-1 text-xs bg-[#f6f2e9] text-[#1c2420] rounded-xl px-2.5 py-1.5 outline-none"
                 />
                 <button
                   type="button"
                   disabled={parsing}
                   onClick={() => void handleParseCap()}
-                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium disabled:opacity-50"
+                  className="atlas-press shrink-0 px-3 py-1.5 rounded-xl bg-[#1c2420] text-[#f6f2e9] text-xs font-semibold disabled:opacity-50"
                 >
                   {parsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '解析'}
                 </button>
@@ -265,11 +262,11 @@ export function LayerPanel() {
                           );
                         }
                       }}
-                      className="w-full text-left text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-1 hover:border-sky-500"
+                      className="w-full text-left text-[11px] bg-[#f6f2e9] rounded-xl px-2.5 py-1.5 hover:ring-1 hover:ring-[#1e5641]"
                     >
                       <b>{pl.title}</b> ({pl.tileMatrixSet})
                       {!pl.compatible3857 && (
-                        <span className="ml-1 text-amber-600 font-semibold">[非3857]</span>
+                        <span className="ml-1 text-[#b88028] font-semibold">[非3857]</span>
                       )}
                     </button>
                   ))}
@@ -279,22 +276,22 @@ export function LayerPanel() {
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-600">图层名称</label>
+                <label className="text-[11px] text-[#5f6862]">图源名称</label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="如：本地测绘影像"
-                  className="w-full text-xs border border-slate-200 bg-white rounded-lg px-2 py-1.5 outline-none"
+                  className="w-full text-xs bg-[#f6f2e9] text-[#1c2420] rounded-xl px-2.5 py-1.5 outline-none"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-600">类型 / 基准</label>
+                <label className="text-[11px] text-[#5f6862]">类型 / 基准</label>
                 <div className="flex gap-1">
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as 'base' | 'overlay')}
-                    className="flex-1 text-xs border border-slate-200 bg-white rounded-lg px-1.5 py-1.5"
+                    className="flex-1 text-xs bg-[#f6f2e9] text-[#1c2420] rounded-xl px-1.5 py-1.5"
                   >
                     <option value="base">底图</option>
                     <option value="overlay">注记</option>
@@ -302,7 +299,7 @@ export function LayerPanel() {
                   <select
                     value={datum}
                     onChange={(e) => setDatum(e.target.value as DatumType)}
-                    className="flex-1 text-xs border border-slate-200 bg-white rounded-lg px-1.5 py-1.5"
+                    className="flex-1 text-xs bg-[#f6f2e9] text-[#1c2420] rounded-xl px-1.5 py-1.5"
                   >
                     <option value="WGS84">WGS84</option>
                     <option value="GCJ02">GCJ02</option>
@@ -312,7 +309,7 @@ export function LayerPanel() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] text-slate-600">
+              <label className="text-[11px] text-[#5f6862]">
                 瓦片 URL 模板（支持 {'{z}'}/{'{x}'}/{'{y}'} 及 {'{tk}'}）
               </label>
               <input
@@ -320,7 +317,7 @@ export function LayerPanel() {
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://example.com/tiles/{z}/{x}/{y}.png"
-                className="w-full text-xs border border-slate-200 bg-white rounded-lg px-2 py-1.5 outline-none"
+                className="w-full text-xs font-instrument bg-[#f6f2e9] text-[#1c2420] rounded-xl px-2.5 py-1.5 outline-none"
               />
             </div>
 
@@ -328,16 +325,16 @@ export function LayerPanel() {
               <select
                 value={protocol}
                 onChange={(e) => setProtocol(e.target.value as 'xyz' | 'wmts')}
-                className="text-xs border border-slate-200 bg-white rounded-lg px-2 py-1"
+                className="text-xs bg-[#f6f2e9] text-[#1c2420] rounded-xl px-2.5 py-1.5"
               >
                 <option value="xyz">XYZ</option>
                 <option value="wmts">WMTS</option>
               </select>
               <button
                 type="submit"
-                className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
+                className="atlas-press px-4 py-1.5 rounded-full bg-[#1e5641] text-[#f6f2e9] text-xs font-semibold"
               >
-                保存图层
+                保存图源
               </button>
             </div>
           </form>

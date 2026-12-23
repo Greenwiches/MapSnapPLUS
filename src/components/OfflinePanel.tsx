@@ -69,7 +69,8 @@ export function OfflinePanel() {
 
   const exceedsCompliance =
     hasRestricted &&
-    (maxZoom > RESTRICTED_MAX_ZOOM || (estimate ? estimate.totalTiles > RESTRICTED_MAX_TILES : false));
+    (maxZoom > RESTRICTED_MAX_ZOOM ||
+      (estimate ? estimate.totalTiles > RESTRICTED_MAX_TILES : false));
 
   const toggleLayer = (id: string) => {
     setSelectedLayerIds((prev) =>
@@ -80,36 +81,36 @@ export function OfflinePanel() {
   const handleUseTripBbox = () => {
     const bbox = computePoisBbox(tripPois, bufferKm);
     if (!bbox) {
-      showToast('当前行程没有目标点，请先添加点位或直接拉框选择', 'error');
+      showToast('当前图志暂无站点，请先扎针或使用地图拉框', 'error');
       return;
     }
     setDrawBoxMode(false);
     setPendingBbox(bbox);
     fitToBbox(bbox);
     if (!regionName) {
-      setRegionName(`${activeTrip?.name ?? '行程'}离线包`);
+      setRegionName(`${activeTrip?.name ?? '图志'}离线包`);
     }
-    showToast(`已生成沿行程外扩 ${bufferKm} km 的下载范围`, 'success');
+    showToast(`已生成外扩 ${bufferKm} km 的图幅范围`, 'success');
   };
 
   const handleStartDownload = async () => {
     if (!pendingBbox) {
-      showToast('请先选择下载区域（地图拉框或沿行程生成）', 'error');
+      showToast('请先圈选下载图幅', 'error');
       return;
     }
     if (effectiveLayerIds.length === 0) {
-      showToast('请至少勾选一个底图或注记图层', 'error');
+      showToast('请至少勾选一个图层', 'error');
       return;
     }
     if (exceedsCompliance) {
       showToast(
-        `OSM/Esri 合规限制：最大层级 ≤ Z${RESTRICTED_MAX_ZOOM} 且单次 ≤ ${RESTRICTED_MAX_TILES} 张瓦片`,
+        `OSM/Esri 合规上限：≤ Z${RESTRICTED_MAX_ZOOM} 且 ≤ ${RESTRICTED_MAX_TILES} 张`,
         'error'
       );
       return;
     }
     await createAndStartOfflineRegion({
-      name: regionName || `${activeTrip?.name ?? '区域'} Z${minZoom}-${maxZoom}`,
+      name: regionName || `${activeTrip?.name ?? '图幅'} Z${minZoom}-${maxZoom}`,
       layerIds: effectiveLayerIds,
       bboxWgs84: pendingBbox,
       minZoom,
@@ -122,11 +123,15 @@ export function OfflinePanel() {
     const region = offlineRegions.find((r) => r.id === regionId);
     if (!region) return;
     try {
-      const { filename, data, tileCount } = await exportOfflineRegionArchive(region, layers, settings);
+      const { filename, data, tileCount } = await exportOfflineRegionArchive(
+        region,
+        layers,
+        settings
+      );
       const { savedPath } = await saveExportFile(filename, data, 'application/zip', settings, true);
-      showToast(`已归档 ${tileCount} 张瓦片至：${savedPath}`, 'success');
+      showToast(`已归档 ${tileCount} 张瓦片：${savedPath}`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导出瓦片包失败', 'error');
+      showToast(err instanceof Error ? err.message : '导出失败', 'error');
     }
   };
 
@@ -137,24 +142,23 @@ export function OfflinePanel() {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const saved = await importOfflineRegionArchive(bytes, settings);
       addImportedOfflineRegion(saved);
-      showToast(`成功导入离线包「${saved.name}」（${saved.downloadedCount} 张瓦片）`, 'success');
+      showToast(`导入离线包「${saved.name}」（${saved.downloadedCount} 张）`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导入瓦片包失败', 'error');
+      showToast(err instanceof Error ? err.message : '导入失败', 'error');
     } finally {
       e.target.value = '';
     }
   };
 
   return (
-    <div className="h-full overflow-y-auto thin-scroll px-3 py-3 space-y-4">
-      {/* 新建离线下载区域 */}
-      <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+    <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-4 bg-[#f6f2e9]">
+      <section className="rounded-[24px] bg-[#eae3d2] p-3.5 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-800">新建离线瓦片包</h3>
+          <h3 className="text-xs font-bold text-[#1c2420]">封存新离线图幅</h3>
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            className="text-[11px] font-medium text-sky-700 hover:underline inline-flex items-center gap-1"
+            className="text-[11px] font-semibold text-[#1e5641] hover:underline inline-flex items-center gap-1"
           >
             <Upload className="w-3 h-3" />
             导入归档
@@ -176,30 +180,30 @@ export function OfflinePanel() {
               setDrawBoxMode(next);
               if (next) {
                 closePanel();
-                showToast('请在地图上按住拖拽框选下载区域', 'info');
+                showToast('在图上按住并拖拽圈定离线范围', 'info');
               }
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold border transition ${
+            className={`atlas-press flex items-center justify-center gap-1.5 py-2 rounded-2xl text-xs font-semibold ${
               drawBoxMode
-                ? 'bg-sky-600 text-white border-sky-600'
-                : 'bg-white text-slate-700 border-slate-200 hover:border-sky-400'
+                ? 'bg-[#b88028] text-[#f6f2e9]'
+                : 'bg-[#f6f2e9] text-[#1c2420] hover:bg-white'
             }`}
           >
             <BoxSelect className="w-3.5 h-3.5" />
-            <span>{drawBoxMode ? '框选中...' : '地图拉框'}</span>
+            <span>{drawBoxMode ? '框选中…' : '图上拉框'}</span>
           </button>
           <button
             type="button"
             onClick={handleUseTripBbox}
-            className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold border bg-white text-slate-700 border-slate-200 hover:border-orange-400"
+            className="atlas-press flex items-center justify-center gap-1.5 py-2 rounded-2xl text-xs font-semibold bg-[#f6f2e9] text-[#1c2420] hover:bg-white"
           >
-            <Route className="w-3.5 h-3.5 text-orange-500" />
-            <span>沿行程生成</span>
+            <Route className="w-3.5 h-3.5 text-[#d95d39]" />
+            <span>沿图志生成</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-600">
-          <span className="shrink-0">行程缓冲外扩</span>
+        <div className="flex items-center gap-2 text-[11px] text-[#5f6862]">
+          <span className="shrink-0">缓冲外扩</span>
           <input
             type="range"
             min={0.5}
@@ -207,21 +211,23 @@ export function OfflinePanel() {
             step={0.5}
             value={bufferKm}
             onChange={(e) => setBufferKm(Number(e.target.value))}
-            className="flex-1 accent-orange-500"
+            className="flex-1 accent-[#d95d39]"
           />
-          <span className="w-12 text-right font-semibold">{bufferKm} km</span>
+          <span className="w-12 text-right font-instrument font-bold text-[#1c2420]">
+            {bufferKm} km
+          </span>
         </div>
 
         <input
           type="text"
           value={regionName}
           onChange={(e) => setRegionName(e.target.value)}
-          placeholder="离线包名称（可选）"
-          className="w-full text-xs border border-slate-200 bg-white text-slate-900 placeholder:text-slate-500 rounded-xl px-3 py-1.5 outline-none"
+          placeholder="离线图幅名称（可选）"
+          className="w-full text-xs bg-[#f6f2e9] text-[#1c2420] placeholder:text-[#7c837c] rounded-xl px-3 py-2 outline-none"
         />
 
-        <div className="space-y-1">
-          <span className="text-[11px] font-medium text-slate-500">选择打包图层</span>
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium text-[#5f6862]">封存图层</span>
           <div className="flex flex-wrap gap-1.5">
             {layers.map((l) => {
               const checked = effectiveLayerIds.includes(l.id);
@@ -230,10 +236,10 @@ export function OfflinePanel() {
                   key={l.id}
                   type="button"
                   onClick={() => toggleLayer(l.id)}
-                  className={`px-2 py-1 rounded-lg text-[11px] border transition ${
+                  className={`atlas-press px-2.5 py-1 rounded-full text-[11px] font-medium ${
                     checked
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-600 border-slate-200'
+                      ? 'bg-[#1e5641] text-[#f6f2e9]'
+                      : 'bg-[#f6f2e9] text-[#5f6862] hover:text-[#1c2420]'
                   }`}
                 >
                   {l.name}
@@ -244,18 +250,18 @@ export function OfflinePanel() {
         </div>
 
         {hasRestricted && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[10px] text-amber-900 flex items-start gap-1.5">
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="rounded-2xl bg-[#b88028]/14 px-3 py-2 text-[10.5px] text-[#6d460d] flex items-start gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
-              已选受条款限制源（OSM/Esri），单包限 ≤ Z{RESTRICTED_MAX_ZOOM} 且 ≤ {RESTRICTED_MAX_TILES} 张瓦片。大范围离线建议改用<b>天地图 WMTS</b> 或自有瓦片源。
+              OSM/Esri 受条款限制，单包限 ≤ Z{RESTRICTED_MAX_ZOOM} 且 ≤ {RESTRICTED_MAX_TILES} 张。大范围建议改用<b>天地图 WMTS</b>。
             </span>
           </div>
         )}
 
         <div className="grid grid-cols-2 gap-3 text-[11px]">
           <label className="space-y-1">
-            <span className="text-slate-600">
-              最小级别：<b>Z{minZoom}</b>
+            <span className="text-[#5f6862]">
+              最小级：<b className="font-instrument text-[#1c2420]">Z{minZoom}</b>
             </span>
             <input
               type="range"
@@ -267,12 +273,12 @@ export function OfflinePanel() {
                 setMinZoom(v);
                 if (v > maxZoom) setMaxZoom(v);
               }}
-              className="w-full accent-slate-900"
+              className="w-full accent-[#1e5641]"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-600">
-              最大级别：<b>Z{maxZoom}</b>
+            <span className="text-[#5f6862]">
+              最大级：<b className="font-instrument text-[#1c2420]">Z{maxZoom}</b>
             </span>
             <input
               type="range"
@@ -284,35 +290,33 @@ export function OfflinePanel() {
                 setMaxZoom(v);
                 if (v < minZoom) setMinZoom(v);
               }}
-              className="w-full accent-slate-900"
+              className="w-full accent-[#1e5641]"
             />
           </label>
         </div>
 
         {estimate ? (
           <div
-            className={`rounded-xl px-3 py-2 text-[11px] flex items-start gap-2 ${
+            className={`rounded-2xl px-3 py-2 text-[11px] flex items-start gap-2 ${
               exceedsCompliance
-                ? 'bg-rose-50 border border-rose-200 text-rose-900'
+                ? 'bg-[#b43c2a]/12 text-[#8d2c1e]'
                 : estimate.warnLarge
-                ? 'bg-amber-50 border border-amber-200 text-amber-900'
-                : 'bg-sky-50 border border-sky-200 text-sky-900'
+                ? 'bg-[#b88028]/16 text-[#6d460d]'
+                : 'bg-[#f6f2e9] text-[#1c2420]'
             }`}
           >
             {(exceedsCompliance || estimate.warnLarge) && (
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             )}
             <div>
-              预计 <b>{estimate.totalTiles.toLocaleString()}</b> 张瓦片（每层{' '}
-              {estimate.tilesPerLayer.toLocaleString()} 张），约{' '}
-              <b>{formatBytes(estimate.estimatedBytes)}</b>
-              {exceedsCompliance && '（超出 OSM/Esri 合规上限，请降低级别或切换天地图）'}
-              {!exceedsCompliance && estimate.warnLarge && '（体积较大）'}
+              预计 <b className="font-instrument">{estimate.totalTiles.toLocaleString()}</b> 张，约{' '}
+              <b className="font-instrument">{formatBytes(estimate.estimatedBytes)}</b>
+              {exceedsCompliance && '（超出 OSM/Esri 合规上限）'}
             </div>
           </div>
         ) : (
-          <p className="text-[11px] text-slate-400">
-            离线放大超出已下载级别时，应用会自动用上一级已缓存瓦片平滑顶替（Overzoom），不会出现灰格子。
+          <p className="text-[11px] text-[#5f6862]">
+            超出已缓存级别放大时，系统会自动裁剪上级瓦片平滑顶替（Overzoom）。
           </p>
         )}
 
@@ -321,16 +325,16 @@ export function OfflinePanel() {
             type="button"
             disabled={!pendingBbox || effectiveLayerIds.length === 0 || exceedsCompliance}
             onClick={() => void handleStartDownload()}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold disabled:opacity-40"
+            className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold disabled:opacity-40"
           >
             <Download className="w-3.5 h-3.5" />
-            开始下载离线包
+            封存至本地
           </button>
           {pendingBbox && (
             <button
               type="button"
               onClick={() => setPendingBbox(null)}
-              className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-600"
+              className="atlas-press px-3 py-2 rounded-2xl bg-[#f6f2e9] text-xs text-[#5f6862] font-medium"
             >
               清框
             </button>
@@ -338,14 +342,12 @@ export function OfflinePanel() {
         </div>
       </section>
 
-      {/* 已下载 / 进行中离线包列表 */}
       <section className="space-y-2">
-        <h3 className="text-xs font-bold text-slate-700">
-          离线瓦片包列表 ({offlineRegions.length})
+        <h3 className="text-xs font-bold text-[#1c2420]">
+          已封存图幅 ({offlineRegions.length})
         </h3>
-
         {offlineRegions.length === 0 ? (
-          <p className="text-xs text-slate-400 py-4 text-center">暂无离线包记录</p>
+          <p className="text-xs text-[#5f6862] py-4 text-center">暂无离线图幅档案</p>
         ) : (
           <div className="space-y-2">
             {offlineRegions.map((r) => {
@@ -354,44 +356,40 @@ export function OfflinePanel() {
                   ? Math.min(100, Math.round((r.downloadedCount / r.tileCount) * 100))
                   : 0;
               return (
-                <div
-                  key={r.id}
-                  className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"
-                >
+                <div key={r.id} className="rounded-2xl bg-[#eae3d2]/75 p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 truncate">{r.name}</p>
-                      <p className="text-[11px] text-slate-500">
-                        Z{r.minZoom}–Z{r.maxZoom} · {r.downloadedCount}/{r.tileCount} 张 ·{' '}
+                      <p className="text-xs font-bold text-[#1c2420] truncate">{r.name}</p>
+                      <p className="text-[10.5px] font-instrument text-[#5f6862]">
+                        Z{r.minZoom}–Z{r.maxZoom} · {r.downloadedCount}/{r.tileCount} ·{' '}
                         {formatBytes(r.sizeBytes)}
-                        {r.failedCount > 0 ? ` · 失败 ${r.failedCount}` : ''}
                       </p>
                     </div>
                     <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
                         r.status === 'completed'
-                          ? 'bg-emerald-100 text-emerald-700'
+                          ? 'bg-[#2a7b5c]/16 text-[#1e5641]'
                           : r.status === 'downloading'
-                          ? 'bg-sky-100 text-sky-700'
+                          ? 'bg-[#1e5641]/14 text-[#1e5641]'
                           : r.status === 'error'
-                          ? 'bg-rose-100 text-rose-700'
-                          : 'bg-amber-100 text-amber-700'
+                          ? 'bg-[#b43c2a]/15 text-[#b43c2a]'
+                          : 'bg-[#b88028]/16 text-[#6d460d]'
                       }`}
                     >
                       {r.status === 'completed'
-                        ? '已完成'
+                        ? '已封存'
                         : r.status === 'downloading'
-                        ? '下载中'
+                        ? '封存中'
                         : r.status === 'error'
                         ? '异常'
                         : '已暂停'}
                     </span>
                   </div>
 
-                  <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="w-full h-1.5 rounded-full bg-[#f6f2e9] overflow-hidden">
                     <div
                       className={`h-full transition-all ${
-                        r.status === 'completed' ? 'bg-emerald-500' : 'bg-sky-500'
+                        r.status === 'completed' ? 'bg-[#2a7b5c]' : 'bg-[#1e5641]'
                       }`}
                       style={{ width: `${pct}%` }}
                     />
@@ -401,7 +399,7 @@ export function OfflinePanel() {
                     <button
                       type="button"
                       onClick={() => fitToBbox(r.bboxWgs84)}
-                      className="px-2 py-1 rounded-lg text-[11px] text-slate-600 bg-slate-100 hover:bg-slate-200 inline-flex items-center gap-1"
+                      className="atlas-press px-2.5 py-1 rounded-full text-[11px] text-[#1c2420] bg-[#f6f2e9] inline-flex items-center gap-1"
                     >
                       <MapPin className="w-3 h-3" />
                       定位
@@ -410,7 +408,7 @@ export function OfflinePanel() {
                       <button
                         type="button"
                         onClick={() => void handleExportArchive(r.id)}
-                        className="px-2 py-1 rounded-lg text-[11px] text-sky-700 bg-sky-50 hover:bg-sky-100 inline-flex items-center gap-1"
+                        className="atlas-press px-2.5 py-1 rounded-full text-[11px] text-[#1e5641] bg-[#1e5641]/12 inline-flex items-center gap-1"
                       >
                         <Archive className="w-3 h-3" />
                         归档
@@ -420,7 +418,7 @@ export function OfflinePanel() {
                       <button
                         type="button"
                         onClick={() => pauseOfflineRegion(r.id)}
-                        className="px-2 py-1 rounded-lg text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 inline-flex items-center gap-1"
+                        className="atlas-press px-2.5 py-1 rounded-full text-[11px] text-[#6d460d] bg-[#b88028]/18 inline-flex items-center gap-1"
                       >
                         <Pause className="w-3 h-3" />
                         暂停
@@ -429,7 +427,7 @@ export function OfflinePanel() {
                       <button
                         type="button"
                         onClick={() => void resumeOfflineRegion(r.id)}
-                        className="px-2 py-1 rounded-lg text-[11px] text-sky-700 bg-sky-50 hover:bg-sky-100 inline-flex items-center gap-1"
+                        className="atlas-press px-2.5 py-1 rounded-full text-[11px] text-[#1e5641] bg-[#1e5641]/12 inline-flex items-center gap-1"
                       >
                         <Play className="w-3 h-3" />
                         续传
@@ -439,17 +437,17 @@ export function OfflinePanel() {
                       type="button"
                       onClick={() =>
                         openConfirm({
-                          title: `删除离线包「${r.name}」？`,
-                          description: `将清理该区域未与其他包共享的离线瓦片（释放约 ${formatBytes(r.sizeBytes)}）。`,
-                          confirmLabel: '确认删除',
+                          title: `移除离线包「${r.name}」？`,
+                          description: `将清理未与其他图幅共享的离线瓦片（约 ${formatBytes(r.sizeBytes)}）。`,
+                          confirmLabel: '确认移除',
                           danger: true,
                           onConfirm: () => removeOfflineRegion(r.id),
                         })
                       }
-                      className="px-2 py-1 rounded-lg text-[11px] text-rose-600 bg-rose-50 hover:bg-rose-100 inline-flex items-center gap-1"
+                      className="atlas-press px-2.5 py-1 rounded-full text-[11px] text-[#b43c2a] bg-[#b43c2a]/12 inline-flex items-center gap-1"
                     >
                       <Trash2 className="w-3 h-3" />
-                      删除
+                      移除
                     </button>
                   </div>
                 </div>

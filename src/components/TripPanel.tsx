@@ -69,6 +69,7 @@ export function TripPanel() {
   const optimizeActiveTripOrder = useAppStore((s) => s.optimizeActiveTripOrder);
   const setRouteMode = useAppStore((s) => s.setRouteMode);
   const planActiveTripRoute = useAppStore((s) => s.planActiveTripRoute);
+  const selectActiveTripRouteOption = useAppStore((s) => s.selectActiveTripRouteOption);
   const clearActiveTripRoute = useAppStore((s) => s.clearActiveTripRoute);
   const startNavigationForActiveTrip = useAppStore((s) => s.startNavigationForActiveTrip);
   const setShareModalOpen = useAppStore((s) => s.setShareModalOpen);
@@ -86,6 +87,8 @@ export function TripPanel() {
   );
   const visitedCount = tripPois.filter((p) => p.visited).length;
   const timeline = computeTripTimeline(tripPois, activeRoute, activeTrip?.startTime ?? '09:00');
+  const alternatives = activeRoute?.alternatives ?? [];
+  const selectedOptId = activeRoute?.selectedOptionId ?? alternatives[0]?.id;
 
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,9 +101,9 @@ export function TripPanel() {
   const handleDeleteTrip = () => {
     if (!activeTrip) return;
     openConfirm({
-      title: `删除行程「${activeTrip.name}」？`,
-      description: `将同时删除该行程下的 ${tripPois.length} 个永久收藏点、现场照片及缓存路线，且无法撤销。`,
-      confirmLabel: '确认删除',
+      title: `移除图志「${activeTrip.name}」？`,
+      description: `将同时删除该图志下的 ${tripPois.length} 处永久图钉、留影与缓存路线，且无法撤销。`,
+      confirmLabel: '确认移除',
       danger: true,
       onConfirm: () => deleteTrip(activeTrip.id),
     });
@@ -122,9 +125,9 @@ export function TripPanel() {
   const poiNameById = new Map(pois.map((p) => [p.id, p.name]));
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {/* 行程分组切换栏 */}
-      <div className="px-3 pt-2 pb-2 border-b border-slate-100 space-y-2">
+    <div className="flex flex-col h-full min-h-0 bg-[#f6f2e9]">
+      {/* 图志册页切换栏 */}
+      <div className="px-4 pt-3 pb-2.5 border-b border-[#1c2420]/8 space-y-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto thin-scroll pb-0.5">
           {trips.map((t) => {
             const active = t.id === activeTripId;
@@ -133,10 +136,10 @@ export function TripPanel() {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTripId(t.id)}
-                className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-medium transition border ${
+                className={`atlas-press shrink-0 px-3 py-1 rounded-full text-xs font-semibold ${
                   active
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200'
+                    ? 'bg-[#1e5641] text-[#f6f2e9]'
+                    : 'bg-[#eae3d2] text-[#5f6862] hover:bg-[#e0d7c3] hover:text-[#1c2420]'
                 }`}
               >
                 {t.name}
@@ -146,8 +149,8 @@ export function TripPanel() {
           <button
             type="button"
             onClick={() => setShowAddTrip((v) => !v)}
-            className="shrink-0 p-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"
-            title="新建行程分组"
+            className="atlas-press shrink-0 w-7 h-7 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
+            title="新建图志册"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -155,8 +158,8 @@ export function TripPanel() {
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
-              className="shrink-0 p-1 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 ml-auto"
-              title="生成行程分享卡片"
+              className="atlas-press shrink-0 w-7 h-7 rounded-full bg-[#1e5641]/12 hover:bg-[#1e5641]/20 text-[#1e5641] flex items-center justify-center ml-auto"
+              title="生成复古行程卡片"
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
@@ -165,8 +168,8 @@ export function TripPanel() {
             <button
               type="button"
               onClick={handleDeleteTrip}
-              className="shrink-0 p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-              title="删除当前行程"
+              className="atlas-press shrink-0 w-7 h-7 rounded-full text-[#5f6862] hover:text-[#b43c2a] hover:bg-[#e8d5d0] flex items-center justify-center"
+              title="移除当前图志"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -174,82 +177,87 @@ export function TripPanel() {
         </div>
 
         {showAddTrip && (
-          <form onSubmit={handleCreateTrip} className="flex gap-1.5">
+          <form onSubmit={handleCreateTrip} className="flex gap-2">
             <input
               type="text"
               value={newTripName}
               onChange={(e) => setNewTripName(e.target.value)}
-              placeholder="输入新行程名，如：周末珠江线"
-              className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:border-slate-500"
+              placeholder="输入新图志名，如：岭南水乡记"
+              className="flex-1 text-xs bg-[#eae3d2] text-[#1c2420] placeholder:text-[#7c837c] rounded-xl px-3 py-2 outline-none"
               autoFocus
             />
             <button
               type="submit"
-              className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium"
+              className="atlas-press px-3.5 py-1.5 rounded-xl bg-[#1e5641] text-[#f6f2e9] text-xs font-semibold"
             >
-              创建
+              新建
             </button>
           </form>
         )}
 
-        {/* 概览 + 出发时间 */}
-        <div className="flex items-center justify-between text-[11px] text-slate-500">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between text-[11px] text-[#5f6862]">
+          <div className="flex items-center gap-2.5">
             <span>
-              共 <b className="text-slate-800">{tripPois.length}</b> 点
+              共 <b className="font-instrument text-[#1c2420]">{tripPois.length}</b> 站
             </span>
             <span>
-              打卡 <b className="text-emerald-600">{visitedCount}</b>
+              踏勘 <b className="font-instrument text-[#2a7b5c]">{visitedCount}</b>
             </span>
             {tripPois.length >= 2 && (
               <span>
-                直线 <b className="text-slate-800">{formatDistance(straightTotalM)}</b>
+                跨度{' '}
+                <b className="font-instrument text-[#1c2420]">
+                  {formatDistance(straightTotalM)}
+                </b>
               </span>
             )}
           </div>
-          <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-            <Clock className="w-3 h-3 text-slate-400" />
-            <span>出发</span>
+          <label className="inline-flex items-center gap-1 text-[11px] text-[#5f6862]">
+            <Clock className="w-3 h-3 text-[#b88028]" />
             <input
               type="time"
               value={activeTrip?.startTime ?? '09:00'}
               onChange={(e) =>
                 activeTrip && void updateTrip(activeTrip.id, { startTime: e.target.value })
               }
-              className="text-[11px] font-semibold text-slate-800 border border-slate-200 rounded px-1 py-0.5 bg-white"
+              className="text-[11px] font-instrument font-semibold text-[#1c2420] bg-[#eae3d2] rounded-lg px-1.5 py-0.5 outline-none"
             />
           </label>
         </div>
       </div>
 
-      {/* 目标点时间轴列表 */}
-      <div className="flex-1 overflow-y-auto thin-scroll px-3 py-2 space-y-2">
+      {/* 目标点列表 */}
+      <div className="flex-1 overflow-y-auto thin-scroll px-3.5 py-3 space-y-2">
         {tripPois.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center space-y-2.5 my-2">
-            <p className="text-sm font-medium text-slate-700">当前行程还没有目标点</p>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              搜索高德 POI 即可永久收藏；地图放大至 Z13+ 自动高亮浮现。也可以<b>长按地图空白处</b>手动扎针。
+          <div className="rounded-[24px] bg-[#eae3d2]/75 p-5 text-center space-y-3 my-2">
+            <p className="text-sm font-bold font-editorial text-[#1c2420]">
+              这一页图志尚无足迹
+            </p>
+            <p className="text-xs text-[#5f6862] leading-relaxed">
+              寻访地点即可永久扎针收藏；放大地图至 Z13+ 自动浮现。长按地图空白处亦可手动落针。
             </p>
             <button
               type="button"
               onClick={() => void loadDemoTripData()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-medium shadow-sm transition"
+              className="atlas-press inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-semibold shadow-sm"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              载入广州一日游示例点位
+              载入广州示例与 3 条对比路线
             </button>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">全部收藏共 {pois.length} 点 · 可拖拽排序</span>
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10.5px] text-[#5f6862]">
+                全部收藏 <span className="font-instrument">{pois.length}</span> 处 · 拖拽调序
+              </span>
               <button
                 type="button"
                 onClick={() => void optimizeActiveTripOrder()}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600 hover:text-orange-700 bg-orange-50 px-2 py-1 rounded-lg"
+                className="atlas-press inline-flex items-center gap-1 text-[11px] font-semibold text-[#d95d39] bg-[#d95d39]/12 hover:bg-[#d95d39]/20 px-2.5 py-1 rounded-full"
               >
                 <Wand2 className="w-3 h-3" />
-                一键顺路排序
+                顺路重排
               </button>
             </div>
 
@@ -285,20 +293,20 @@ export function TripPanel() {
                   onDragStart={() => setDraggedId(poi.id)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => void handleDropOn(poi.id)}
-                  className={`rounded-xl border p-2.5 flex items-center gap-2 transition cursor-grab active:cursor-grabbing ${
+                  className={`rounded-2xl px-3 py-2.5 flex items-center gap-2.5 transition cursor-grab active:cursor-grabbing ${
                     isSelected
-                      ? 'border-orange-400 bg-orange-50/70 shadow-sm'
+                      ? 'bg-[#eae3d2] ring-1.5 ring-[#d95d39]'
                       : stop?.closeWarning
-                      ? 'border-rose-300 bg-rose-50/40'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
+                      ? 'bg-[#e8d5d0]/60'
+                      : 'bg-[#eae3d2]/55 hover:bg-[#eae3d2]'
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => void togglePoiVisited(poi.id)}
-                    title={poi.visited ? '标记为未打卡' : '标记为已打卡'}
+                    title={poi.visited ? '取消踏勘印记' : '盖章踏勘'}
                     className={`shrink-0 ${
-                      poi.visited ? 'text-emerald-500' : 'text-slate-300 hover:text-orange-500'
+                      poi.visited ? 'text-[#2a7b5c]' : 'text-[#9aa09a] hover:text-[#d95d39]'
                     }`}
                   >
                     {poi.visited ? (
@@ -318,42 +326,42 @@ export function TripPanel() {
                   >
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-white shrink-0 ${
-                          poi.visited ? 'bg-emerald-500' : 'bg-orange-500'
+                        className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-instrument font-bold text-[#f6f2e9] shrink-0 ${
+                          poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
                         }`}
                       >
                         {idx + 1}
                       </span>
                       <span
-                        className={`text-sm font-medium truncate ${
-                          poi.visited ? 'text-slate-500 line-through' : 'text-slate-900'
+                        className={`text-[13.5px] font-bold font-editorial truncate ${
+                          poi.visited ? 'text-[#5f6862] line-through' : 'text-[#1c2420]'
                         }`}
                       >
                         {poi.name}
                       </span>
                       {stop && (
                         <span
-                          className={`ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                          className={`ml-auto text-[10px] font-instrument font-semibold px-2 py-0.5 rounded-full shrink-0 ${
                             stop.closeWarning
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-slate-100 text-slate-600'
+                              ? 'bg-[#b43c2a]/15 text-[#b43c2a]'
+                              : 'bg-[#f6f2e9] text-[#5f6862]'
                           }`}
                         >
                           {stop.arriveTime}
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5 pl-5.5">
+                    <p className="text-[10.5px] text-[#5f6862] truncate mt-0.5 pl-5.5">
                       {distFromPrev !== null
-                        ? `距上站 ${dirZh} ${formatDistance(distFromPrev)}`
-                        : poi.category || '起点'}
+                        ? `${dirZh} · ${formatDistance(distFromPrev)}`
+                        : poi.category || '起程点'}
                       {distFromGps !== null ? ` · 距我 ${formatDistance(distFromGps)}` : ''}
-                      {stop ? ` · 停${stop.stayMinutes}m` : ''}
+                      {stop ? ` · 停${stop.stayMinutes}分` : ''}
                     </p>
                     {stop?.closeWarning && (
-                      <p className="text-[10px] text-rose-600 font-medium pl-5.5 mt-0.5 flex items-center gap-0.5">
+                      <p className="text-[10px] text-[#b43c2a] font-semibold pl-5.5 mt-0.5 flex items-center gap-0.5">
                         <AlertTriangle className="w-3 h-3" />
-                        预计抵达晚于闭馆时间 ({poi.closeTime})
+                        抵达或晚于闭馆 ({poi.closeTime})
                       </p>
                     )}
                   </button>
@@ -363,7 +371,7 @@ export function TripPanel() {
                       type="button"
                       disabled={idx === 0}
                       onClick={() => void movePoiOrder(poi.id, 'up')}
-                      className="p-0.5 text-slate-400 hover:text-slate-800 disabled:opacity-25"
+                      className="p-0.5 text-[#7c837c] hover:text-[#1c2420] disabled:opacity-25"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -371,7 +379,7 @@ export function TripPanel() {
                       type="button"
                       disabled={idx === tripPois.length - 1}
                       onClick={() => void movePoiOrder(poi.id, 'down')}
-                      className="p-0.5 text-slate-400 hover:text-slate-800 disabled:opacity-25"
+                      className="p-0.5 text-[#7c837c] hover:text-[#1c2420] disabled:opacity-25"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -383,25 +391,25 @@ export function TripPanel() {
         )}
       </div>
 
-      {/* 底部路径规划与导航区 */}
-      <div className="border-t border-slate-200 bg-slate-50/90 px-3 py-2.5 space-y-2">
+      {/* 底部多方案切换 + 路线规划控制区 */}
+      <div className="border-t border-[#1c2420]/8 bg-[#f0eadc] px-3.5 py-3 space-y-2.5">
         {routeStale && (
-          <div className="rounded-xl bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-[11px] text-amber-900 flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1 font-medium">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              点位或顺序已变，当前路线已过期
+          <div className="rounded-2xl bg-[#b88028]/16 px-3 py-2 text-[11px] text-[#6d460d] flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              站点顺序已变，当前路线已过期
             </span>
             <button
               type="button"
               onClick={() => void planActiveTripRoute(Boolean(gpsPosition))}
-              className="shrink-0 font-bold text-amber-800 underline"
+              className="shrink-0 font-bold underline"
             >
               重算
             </button>
           </div>
         )}
 
-        <div className="grid grid-cols-4 gap-1">
+        <div className="atlas-segmented grid grid-cols-4 gap-1 bg-[#e3dac6]">
           {MODE_OPTIONS.map(({ value, label, Icon }) => {
             const active = routeMode === value;
             return (
@@ -409,10 +417,10 @@ export function TripPanel() {
                 key={value}
                 type="button"
                 onClick={() => setRouteMode(value)}
-                className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-medium border transition ${
+                className={`atlas-press flex items-center justify-center gap-1 py-1.5 rounded-[13px] text-[11px] font-semibold ${
                   active
-                    ? 'bg-sky-600 text-white border-sky-600'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#f6f2e9] text-[#1e5641] shadow-sm'
+                    : 'text-[#5f6862] hover:text-[#1c2420]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -422,29 +430,62 @@ export function TripPanel() {
           })}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* 多方案等宽胶囊切换（与地图点击双向联动，无裁切） */}
+        {alternatives.length > 1 && !routeStale && (
+          <div
+            className={`grid gap-1.5 ${
+              alternatives.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+            }`}
+          >
+            {alternatives.map((opt, idx) => {
+              const sel = opt.id === selectedOptId;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => void selectActiveTripRouteOption(opt.id)}
+                  className={`atlas-press min-w-0 px-2 py-1.5 rounded-2xl text-center border ${
+                    sel
+                      ? 'bg-[#1e5641] text-[#f6f2e9] border-[#1e5641]'
+                      : 'bg-[#f6f2e9] text-[#1c2420] border-[#1c2420]/10 hover:bg-[#eae3d2]'
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold opacity-85 truncate">
+                    方案{idx + 1}
+                    {idx === 0 ? ' · 推荐' : ''}
+                  </div>
+                  <div className="text-[10.5px] font-instrument font-bold whitespace-nowrap truncate mt-0.5">
+                    {formatDuration(opt.durationS)} · {(opt.distanceM / 1000).toFixed(1)}k
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={isPlanningRoute || tripPois.length === 0}
             onClick={() => void planActiveTripRoute(Boolean(gpsPosition))}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition disabled:opacity-45"
+            className="atlas-press flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-2xl bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold disabled:opacity-45"
           >
             {isPlanningRoute ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Route className="w-3.5 h-3.5" />
             )}
-            <span>{isPlanningRoute ? '规划中...' : '规划行程路线'}</span>
+            <span>{isPlanningRoute ? '测算中…' : '测算多条路线'}</span>
           </button>
 
           {activeRoute && !routeStale && (
             <button
               type="button"
               onClick={startNavigationForActiveTrip}
-              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+              className="atlas-press px-3.5 py-2.5 rounded-2xl bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-semibold inline-flex items-center gap-1"
             >
               <Navigation className="w-3.5 h-3.5" />
-              导航
+              出发
             </button>
           )}
 
@@ -452,7 +493,7 @@ export function TripPanel() {
             <button
               type="button"
               onClick={() => void clearActiveTripRoute()}
-              className="px-2 py-2 rounded-xl border border-slate-300 bg-white text-slate-500 hover:text-rose-600 text-xs"
+              className="atlas-press px-2.5 py-2.5 rounded-2xl bg-[#e3dac6] text-[#5f6862] hover:text-[#b43c2a] text-xs font-medium"
               title="清除缓存路线"
             >
               清
@@ -461,54 +502,53 @@ export function TripPanel() {
         </div>
 
         {activeRoute && (
-          <div
-            className={`rounded-xl border p-2 space-y-1.5 ${
-              routeStale ? 'bg-slate-100 border-slate-300' : 'bg-sky-50 border-sky-200'
-            }`}
-          >
+          <div className="rounded-2xl bg-[#f6f2e9] px-3 py-2 space-y-1.5">
             <button
               type="button"
               onClick={() => setShowSteps((v) => !v)}
               className="w-full flex items-center justify-between text-left"
             >
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                <span>
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#1c2420]">
+                <span className="font-instrument">
                   {formatDistance(activeRoute.totalDistanceM)} ·{' '}
                   {formatDuration(activeRoute.totalDurationS)}
                 </span>
                 <span
-                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                     routeStale
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-emerald-100 text-emerald-700'
+                      ? 'bg-[#b88028]/18 text-[#6d460d]'
+                      : 'bg-[#2a7b5c]/14 text-[#1e5641]'
                   }`}
                 >
-                  {routeStale ? '已过期' : '离线已缓存'}
+                  {routeStale ? '过期' : '已离线存档'}
                 </span>
               </div>
               {showSteps ? (
-                <ChevronDown className="w-4 h-4 text-slate-500" />
+                <ChevronDown className="w-4 h-4 text-[#5f6862]" />
               ) : (
-                <ChevronUp className="w-4 h-4 text-slate-500" />
+                <ChevronUp className="w-4 h-4 text-[#5f6862]" />
               )}
             </button>
 
             {showSteps && (
-              <div className="max-h-36 overflow-y-auto thin-scroll space-y-2 pt-1 border-t border-slate-200/70">
+              <div className="max-h-36 overflow-y-auto thin-scroll space-y-2 pt-1.5 border-t border-[#1c2420]/8">
                 {activeRoute.segments.map((seg, sIdx) => (
                   <div key={sIdx} className="space-y-1">
-                    <div className="text-[11px] font-semibold text-sky-800">
+                    <div className="text-[11px] font-bold text-[#1e5641]">
                       段 {sIdx + 1}：
                       {seg.fromPoiId === '__gps_origin__'
                         ? '当前位置'
                         : poiNameById.get(seg.fromPoiId) ?? '起点'}{' '}
-                      → {poiNameById.get(seg.toPoiId) ?? '终点'}（{formatDistance(seg.distanceM)}）
+                      → {poiNameById.get(seg.toPoiId) ?? '终点'}（
+                      {formatDistance(seg.distanceM)}）
                     </div>
-                    <ol className="space-y-0.5 pl-3 list-decimal text-[11px] text-slate-600">
+                    <ol className="space-y-0.5 pl-4 list-decimal text-[11px] text-[#5f6862]">
                       {seg.steps.map((st, idx) => (
                         <li key={idx}>
                           {st.instruction}{' '}
-                          <span className="text-slate-400">({formatDistance(st.distanceM)})</span>
+                          <span className="font-instrument text-[#8c928c]">
+                            ({formatDistance(st.distanceM)})
+                          </span>
                         </li>
                       ))}
                     </ol>

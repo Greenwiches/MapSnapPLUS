@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computePoiRenderMode } from '../lod';
 import { isArrivedAtTarget, isOffRoute, projectPositionOnRoute } from '../navigation';
 import { findAncestorTileCrop } from '../overzoom';
+import { pickDistinctLabelCoord } from '../routeLabelPosition';
 import { isRouteStale } from '../routeState';
 import { computeTripTimeline } from '../timeline';
 import type { CachedRoute, SavedPoi } from '../../types/models';
@@ -161,5 +162,20 @@ describe('Phase 1-4 pure GIS helpers', () => {
     expect(stops[1].travelMinutesFromPrev).toBe(15);
     expect(stops[2].travelMinutesFromPrev).toBe(15);
     expect(stops[2].arriveTime).toBe('09:30');
+  });
+
+  it('picks distinct non-overlapping label coordinate on diverging alternate route', () => {
+    const primary: [number, number][] = [
+      [113.20, 23.10],
+      [113.25, 23.10],
+      [113.30, 23.10],
+    ];
+    const alt: [number, number][] = [
+      [113.20, 23.10],
+      [113.25, 23.14], // 最大分叉偏移点
+      [113.30, 23.10],
+    ];
+    const picked = pickDistinctLabelCoord(alt, [primary]);
+    expect(picked[1]).toBeCloseTo(23.14, 3);
   });
 });

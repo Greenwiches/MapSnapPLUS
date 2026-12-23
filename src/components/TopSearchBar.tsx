@@ -6,13 +6,13 @@ import {
   History,
   Loader2,
   MapPin,
+  ParkingCircle,
   Search,
   Sparkles,
   Star,
+  TrainFront,
   Trash2,
   Utensils,
-  ParkingCircle,
-  TrainFront,
   X,
 } from 'lucide-react';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
@@ -21,10 +21,10 @@ import { useAppStore } from '../store/useAppStore';
 import type { InputTipCandidate, SearchPoiCandidate } from '../types/models';
 
 const QUICK_CATEGORIES = [
-  { keyword: '美食', label: '美食', Icon: Utensils },
-  { keyword: '停车场', label: '停车', Icon: ParkingCircle },
-  { keyword: '地铁站', label: '地铁站', Icon: TrainFront },
-  { keyword: '卫生间', label: '卫生间', Icon: MapPin },
+  { keyword: '美食', label: '食肆', Icon: Utensils },
+  { keyword: '停车场', label: '泊车', Icon: ParkingCircle },
+  { keyword: '地铁站', label: '轨交', Icon: TrainFront },
+  { keyword: '卫生间', label: '便所', Icon: MapPin },
 ];
 
 export function TopSearchBar() {
@@ -52,7 +52,6 @@ export function TopSearchBar() {
   const flyTo = useAppStore((s) => s.flyTo);
   const openTab = useAppStore((s) => s.openTab);
 
-  // 本地永久收藏即时匹配（断网 100% 可用）
   const localMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -63,7 +62,6 @@ export function TopSearchBar() {
       .slice(0, 6);
   }, [query, pois]);
 
-  // 300ms 防抖输入联想（仅在自动联网且有 Key 时触发，含竞态序号保护）
   useEffect(() => {
     if (tipTimerRef.current) window.clearTimeout(tipTimerRef.current);
     const seq = ++tipReqSeqRef.current;
@@ -94,11 +92,7 @@ export function TopSearchBar() {
 
     if (settings.networkMode === 'offline') {
       setResults([]);
-      setError(
-        localMatches.length > 0
-          ? null
-          : '仅离线模式：未在本地永久收藏中找到匹配地点'
-      );
+      setError(localMatches.length > 0 ? null : '仅离线模式：本地图钉中未找到匹配地点');
       return;
     }
 
@@ -109,7 +103,7 @@ export function TopSearchBar() {
       const list = await searchAmapPoi(q, settings.amapWebKey);
       setResults(list);
       if (list.length === 0) {
-        setError('高德未找到匹配地点，可换个关键词或长按地图手动扎针');
+        setError('未检索到相关地点，可更换关键词或长按地图手动扎针');
       }
     } catch (err) {
       setResults([]);
@@ -124,7 +118,7 @@ export function TopSearchBar() {
     setOpenDropdown(true);
     setTips([]);
     if (settings.networkMode === 'offline') {
-      setError('仅离线模式无法搜索周边，请切回“自动”');
+      setError('仅离线模式无法检索周边，请切换至“自动”');
       return;
     }
     setSearching(true);
@@ -135,7 +129,7 @@ export function TopSearchBar() {
     try {
       const list = await searchAmapAround(center, keyword, settings.amapWebKey);
       setResults(list);
-      if (list.length === 0) setError(`周边 2 km 未找到「${keyword}」`);
+      if (list.length === 0) setError(`方圆 2 km 内未找到「${keyword}」`);
     } catch (err) {
       setResults([]);
       setError(err instanceof Error ? err.message : '周边搜索失败');
@@ -178,9 +172,9 @@ export function TopSearchBar() {
             e.preventDefault();
             void runSearch(query);
           }}
-          className="flex-1 flex items-center gap-2 bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/80 px-3 py-2"
+          className="flex-1 flex items-center gap-2 atlas-glass rounded-full pl-3.5 pr-1.5 py-1.5"
         >
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <Search className="w-4 h-4 text-[#5f6862] shrink-0" />
           <input
             type="text"
             value={query}
@@ -189,10 +183,8 @@ export function TopSearchBar() {
               setOpenDropdown(true);
             }}
             onFocus={() => setOpenDropdown(true)}
-            placeholder={
-              isOfflineMode ? '离线搜索我的永久收藏...' : '搜地点 / 我的收藏 / 周边'
-            }
-            className="flex-1 bg-transparent text-sm text-slate-800 placeholder:text-slate-400 outline-none min-w-0"
+            placeholder={isOfflineMode ? '离线检索我的收藏图钉…' : '寻访地标、食肆或收藏'}
+            className="flex-1 bg-transparent text-[13.5px] text-[#1c2420] placeholder:text-[#7c837c] outline-none min-w-0"
           />
           {query && (
             <button
@@ -205,92 +197,91 @@ export function TopSearchBar() {
                 setError(null);
                 setPreviewCandidate(null);
               }}
-              className="p-0.5 text-slate-400 hover:text-slate-700"
+              className="atlas-press p-1 rounded-full text-[#7c837c] hover:text-[#1c2420]"
               aria-label="清空搜索"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
           <button
             type="submit"
             disabled={searching}
-            className="shrink-0 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-2.5 py-1.5 rounded-xl transition disabled:opacity-50"
+            className="atlas-press shrink-0 bg-[#1e5641] hover:bg-[#164232] text-[#f6f2e9] text-xs font-semibold px-3.5 py-1.5 rounded-full disabled:opacity-50"
           >
-            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '搜索'}
+            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '寻访'}
           </button>
         </form>
 
-        {/* 简化为两档清晰胶囊：自动 / 仅离线 + 在线状态指示灯 */}
+        {/* 圆润苹果风两档拨片胶囊 */}
         <button
           type="button"
           onClick={handleToggleMode}
-          title="切换模式：自动（优先读离线缓存，无网自动降级） / 仅离线"
-          className={`shrink-0 flex items-center gap-1.5 px-3 py-2.5 rounded-2xl shadow-lg border text-xs font-semibold transition ${
+          title="切换模式：自动（优先读本地离线瓦片） / 仅离线"
+          className={`atlas-press shrink-0 flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold shadow-md border ${
             isOfflineMode
-              ? 'bg-amber-500 text-white border-amber-500'
-              : 'bg-white/95 text-slate-800 border-slate-200/80'
+              ? 'bg-[#b88028] text-[#f6f2e9] border-[#b88028]'
+              : 'atlas-glass text-[#1c2420]'
           }`}
         >
           {isOfflineMode ? (
             <CloudOff className="w-3.5 h-3.5" />
           ) : (
-            <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+            <Cloud className="w-3.5 h-3.5 text-[#1e5641]" />
           )}
-          <span>{isOfflineMode ? '仅离线' : '自动'}</span>
+          <span>{isOfflineMode ? '离线' : '自动'}</span>
           {!isOfflineMode && (
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                isOnline ? 'bg-emerald-500' : 'bg-amber-500'
+                isOnline ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
               }`}
-              title={isOnline ? '当前网络在线' : '当前设备已断网'}
+              title={isOnline ? '当前在线' : '设备已断网'}
             />
           )}
         </button>
       </div>
 
       {openDropdown && (
-        <div className="mt-2 bg-white rounded-2xl shadow-xl border border-slate-200 max-h-[62vh] overflow-y-auto thin-scroll">
-          <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-100">
-            <span className="text-[11px] font-medium text-slate-400">
-              {query.trim() ? '搜索结果' : '快捷周边与历史'}
+        <div className="mt-2.5 atlas-surface rounded-[24px] max-h-[62vh] overflow-y-auto thin-scroll">
+          <div className="flex items-center justify-between px-4 py-2 border-b border-[#1c2420]/8">
+            <span className="text-[10px] font-instrument tracking-widest uppercase text-[#5f6862]">
+              {query.trim() ? 'SEARCH INDEX' : 'NEARBY & HISTORY'}
             </span>
             <button
               type="button"
               onClick={() => setOpenDropdown(false)}
-              className="text-slate-400 hover:text-slate-700 text-[11px]"
+              className="text-[#5f6862] hover:text-[#1c2420] text-[11px] font-medium"
             >
               收起
             </button>
           </div>
 
-          {/* 空白输入：周边分类芯片 + 搜索历史 */}
           {!query.trim() && (
-            <div className="p-3 space-y-3">
-              <div className="grid grid-cols-4 gap-1.5">
+            <div className="p-3.5 space-y-3.5">
+              <div className="grid grid-cols-4 gap-2">
                 {QUICK_CATEGORIES.map(({ keyword, label, Icon }) => (
                   <button
                     key={keyword}
                     type="button"
                     onClick={() => void runAroundSearch(keyword)}
-                    className="flex flex-col items-center gap-1 py-2 rounded-xl bg-slate-50 hover:bg-sky-50 border border-slate-200/80 text-slate-700 text-[11px] font-medium"
+                    className="atlas-press flex flex-col items-center gap-1 py-2.5 rounded-2xl bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] text-[11px] font-semibold"
                   >
-                    <Icon className="w-4 h-4 text-sky-600" />
+                    <Icon className="w-4 h-4 text-[#1e5641]" />
                     <span>{label}</span>
                   </button>
                 ))}
               </div>
 
               {settings.searchHistory.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                    <span className="text-[11px] text-[#5f6862] flex items-center gap-1">
                       <History className="w-3 h-3" />
-                      最近搜索
+                      足迹检索
                     </span>
                     <button
                       type="button"
                       onClick={() => void clearSearchHistory()}
-                      className="text-[10px] text-slate-400 hover:text-rose-600 inline-flex items-center gap-0.5"
+                      className="text-[10px] text-[#5f6862] hover:text-[#d95d39] inline-flex items-center gap-0.5"
                     >
                       <Trash2 className="w-3 h-3" />
                       清空
@@ -302,7 +293,7 @@ export function TopSearchBar() {
                         key={h}
                         type="button"
                         onClick={() => void runSearch(h)}
-                        className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-xs text-slate-700"
+                        className="atlas-press px-3 py-1 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-xs text-[#1c2420]"
                       >
                         {h}
                       </button>
@@ -313,37 +304,37 @@ export function TopSearchBar() {
             </div>
           )}
 
-          {/* 1) 本地永久收藏命中（始终置顶，断网可用） */}
           {localMatches.length > 0 && (
-            <div className="border-b border-slate-100">
-              <div className="px-3 py-1 bg-emerald-50/70 text-[10px] font-semibold text-emerald-700">
-                我的永久收藏（离线可用 · {localMatches.length}）
+            <div className="border-b border-[#1c2420]/8">
+              <div className="px-4 py-1.5 bg-[#1e5641]/10 text-[10px] font-semibold text-[#1e5641]">
+                我的永久图钉（离线直达 · {localMatches.length}）
               </div>
               {localMatches.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => handleSelectLocal(p.id, p.lonWgs84, p.latWgs84)}
-                  className="w-full px-3 py-2 flex items-center gap-2 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 text-left"
+                  className="w-full px-4 py-2.5 flex items-center gap-2.5 hover:bg-[#eae3d2]/60 border-b border-[#1c2420]/6 last:border-b-0 text-left"
                 >
-                  <Star className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <Star className="w-3.5 h-3.5 text-[#d95d39] fill-[#d95d39] shrink-0" />
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 truncate">{p.name}</div>
-                    <div className="text-[10px] text-slate-500 truncate">
+                    <div className="text-[13px] font-bold font-editorial text-[#1c2420] truncate">
+                      {p.name}
+                    </div>
+                    <div className="text-[10.5px] text-[#5f6862] truncate">
                       {p.address || p.category}
                     </div>
                   </div>
-                  <span className="text-[10px] text-emerald-700 font-medium shrink-0">定位</span>
+                  <span className="text-[10px] text-[#1e5641] font-semibold shrink-0">前往</span>
                 </button>
               ))}
             </div>
           )}
 
-          {/* 2) 高德输入联想建议（带精确坐标时零请求直接预览或收藏） */}
           {tips.length > 0 && results.length === 0 && (
-            <div className="border-b border-slate-100">
-              <div className="px-3 py-1 bg-slate-50 text-[10px] font-medium text-slate-400">
-                联想建议
+            <div className="border-b border-[#1c2420]/8">
+              <div className="px-4 py-1 bg-[#eae3d2]/60 text-[10px] font-medium text-[#5f6862]">
+                联想词条
               </div>
               {tips.map((t) => {
                 const candidate: SearchPoiCandidate | null =
@@ -362,7 +353,7 @@ export function TopSearchBar() {
                 return (
                   <div
                     key={t.id}
-                    className="px-3 py-2 flex items-center gap-2 hover:bg-slate-50 border-b border-slate-100 last:border-b-0"
+                    className="px-4 py-2.5 flex items-center gap-2 hover:bg-[#eae3d2]/55 border-b border-[#1c2420]/6 last:border-b-0"
                   >
                     <button
                       type="button"
@@ -371,10 +362,10 @@ export function TopSearchBar() {
                       }
                       className="flex items-center gap-2 flex-1 min-w-0 text-left"
                     >
-                      <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <Search className="w-3.5 h-3.5 text-[#5f6862] shrink-0" />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-slate-800 truncate">{t.name}</div>
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-xs font-semibold text-[#1c2420] truncate">{t.name}</div>
+                        <div className="text-[10px] text-[#5f6862] truncate">
                           {t.district} {t.address}
                         </div>
                       </div>
@@ -383,10 +374,10 @@ export function TopSearchBar() {
                       <button
                         type="button"
                         onClick={() => void handleSave(candidate)}
-                        className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-medium"
+                        className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[10px] font-semibold"
                       >
                         <BookmarkPlus className="w-3 h-3" />
-                        收藏
+                        扎针
                       </button>
                     )}
                   </div>
@@ -395,9 +386,8 @@ export function TopSearchBar() {
             </div>
           )}
 
-          {/* 错误提示 */}
           {error && (
-            <div className="p-3 text-xs text-amber-800 bg-amber-50/70 flex flex-col gap-2">
+            <div className="p-3.5 text-xs text-[#7c4d10] bg-[#b88028]/12 flex flex-col gap-2">
               <p>{error}</p>
               {!settings.amapWebKey.trim() && !isOfflineMode && (
                 <button
@@ -406,16 +396,15 @@ export function TopSearchBar() {
                     setOpenDropdown(false);
                     openTab('settings');
                   }}
-                  className="self-start inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium"
+                  className="atlas-press self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[11px] font-semibold"
                 >
                   <Sparkles className="w-3 h-3" />
-                  去填写高德 Key
+                  前往填写高德 Key
                 </button>
               )}
             </div>
           )}
 
-          {/* 3) 高德在线搜索结果 */}
           {results.map((c) => {
             const dist = haversineDistanceM(mapCenterWgs84, {
               lon: c.lonWgs84,
@@ -424,7 +413,7 @@ export function TopSearchBar() {
             return (
               <div
                 key={c.id}
-                className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-100 last:border-b-0 hover:bg-slate-50"
+                className="flex items-center gap-2.5 px-4 py-2.5 border-b border-[#1c2420]/6 last:border-b-0 hover:bg-[#eae3d2]/55"
               >
                 <button
                   type="button"
@@ -432,22 +421,25 @@ export function TopSearchBar() {
                   className="flex-1 text-left min-w-0"
                 >
                   <div className="flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                    <span className="text-sm font-medium text-slate-900 truncate">{c.name}</span>
+                    <MapPin className="w-3.5 h-3.5 text-[#1e5641] shrink-0" />
+                    <span className="text-[13.5px] font-bold font-editorial text-[#1c2420] truncate">
+                      {c.name}
+                    </span>
                     {c.rating && (
-                      <span className="text-[10px] text-amber-600 font-semibold shrink-0">
-                        {c.rating}分
+                      <span className="text-[10px] text-[#b88028] font-instrument font-bold shrink-0">
+                        {c.rating}
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500 truncate mt-0.5 pl-5">
-                    {c.address || c.category} · {formatDistance(dist)}
+                  <p className="text-[11px] text-[#5f6862] truncate mt-0.5 pl-5">
+                    {c.address || c.category} ·{' '}
+                    <span className="font-instrument">{formatDistance(dist)}</span>
                   </p>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleSave(c)}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-medium transition"
+                  className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-[11px] font-semibold"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
                   收藏

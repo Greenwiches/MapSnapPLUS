@@ -102,15 +102,17 @@ export default function SettingsPanel() {
   };
 
   return (
-    <div className="h-full overflow-y-auto thin-scroll px-3 py-3 space-y-4">
+    <div className="h-full overflow-y-auto thin-scroll px-4 py-3.5 space-y-5 bg-[#f6f2e9]">
       {/* 永久 POI 放大浮现阈值 */}
-      <section className="space-y-2 rounded-2xl bg-sky-50/70 border border-sky-200/80 p-3">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-          <Eye className="w-4 h-4 text-sky-600" />
+      <section className="space-y-2.5 rounded-[22px] bg-[#eae3d2]/85 p-3.5">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[#1c2420]">
+          <Eye className="w-4 h-4 text-[#1e5641]" />
           <span>永久收藏点浮现级别（LOD）</span>
         </div>
-        <p className="text-[11px] text-slate-600 leading-relaxed">
-          地图缩小保持干净，放大至 <b>Z{settings.poiRevealZoom}+</b> 时自动高亮浮现收藏点名称与徽章。
+        <p className="text-[11px] text-[#5f6862] leading-relaxed">
+          地图缩小保持干净，放大至{' '}
+          <b className="font-instrument text-[#1e5641]">Z{settings.poiRevealZoom}+</b>{' '}
+          时自动高亮浮现收藏点名称与徽章。
         </p>
         <input
           type="range"
@@ -119,24 +121,24 @@ export default function SettingsPanel() {
           step={1}
           value={settings.poiRevealZoom}
           onChange={(e) => void updateSettings({ poiRevealZoom: Number(e.target.value) })}
-          className="w-full accent-sky-600"
+          className="w-full accent-[#1e5641]"
         />
-        <div className="flex justify-between text-[10px] text-slate-400">
-          <span>Z10（城市远景）</span>
-          <span>Z13（推荐）</span>
-          <span>Z17（街区近景）</span>
+        <div className="flex justify-between text-[10px] font-instrument text-[#5f6862]">
+          <span>Z10 城市远景</span>
+          <span>Z13 推荐</span>
+          <span>Z17 街区近景</span>
         </div>
       </section>
 
       {/* API 密钥 */}
       <section className="space-y-2.5">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-          <KeyRound className="w-4 h-4 text-sky-600" />
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[#1c2420]">
+          <KeyRound className="w-4 h-4 text-[#b88028]" />
           <span>在线服务密钥（仅本地保存）</span>
         </div>
 
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-slate-600">
+          <label className="text-[11px] font-medium text-[#5f6862]">
             高德 Web 服务 API Key（联想搜索、周边、公交/驾车规划）
           </label>
           <input
@@ -144,12 +146,12 @@ export default function SettingsPanel() {
             value={amapKey}
             onChange={(e) => setAmapKey(e.target.value)}
             placeholder="粘贴高德开放平台「Web服务」Key"
-            className="w-full text-xs text-slate-900 placeholder:text-slate-500 border border-slate-200 bg-white rounded-xl px-3 py-2 outline-none focus:border-slate-500"
+            className="w-full text-xs font-instrument text-[#1c2420] placeholder:text-[#8c928c] bg-[#eae3d2]/60 border border-[#1c2420]/10 rounded-2xl px-3.5 py-2.5 outline-none focus:border-[#1e5641]"
           />
         </div>
 
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-slate-600">
+          <label className="text-[11px] font-medium text-[#5f6862]">
             天地图 Token（填入后自动启用中文影像与注记）
           </label>
           <input
@@ -157,7 +159,7 @@ export default function SettingsPanel() {
             value={tdtToken}
             onChange={(e) => setTdtToken(e.target.value)}
             placeholder="粘贴国家地理信息公共服务平台 Token"
-            className="w-full text-xs text-slate-900 placeholder:text-slate-500 border border-slate-200 bg-white rounded-xl px-3 py-2 outline-none focus:border-slate-500"
+            className="w-full text-xs font-instrument text-[#1c2420] placeholder:text-[#8c928c] bg-[#eae3d2]/60 border border-[#1c2420]/10 rounded-2xl px-3.5 py-2.5 outline-none focus:border-[#1e5641]"
           />
         </div>
 
@@ -165,7 +167,7 @@ export default function SettingsPanel() {
           <button
             type="button"
             onClick={() => void handleSaveKeys()}
-            className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+            className="atlas-press flex-1 py-2.5 rounded-full bg-[#1c2420] hover:bg-[#2c3832] text-[#f6f2e9] text-xs font-semibold"
           >
             保存密钥
           </button>
@@ -173,7 +175,7 @@ export default function SettingsPanel() {
             type="button"
             disabled={testingAmap || !amapKey.trim()}
             onClick={() => void handleTestAmap()}
-            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 inline-flex items-center gap-1"
+            className="atlas-press px-4 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-xs font-semibold text-[#1c2420] disabled:opacity-45 inline-flex items-center gap-1"
           >
             {testingAmap && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             测试高德 Key
@@ -182,9 +184,9 @@ export default function SettingsPanel() {
       </section>
 
       {/* 文件存放位置选择 */}
-      <section className="space-y-2.5 pt-2 border-t border-slate-100">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-          <FolderOpen className="w-4 h-4 text-orange-500" />
+      <section className="space-y-2.5 pt-4 border-t border-[#1c2420]/10">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[#1c2420]">
+          <FolderOpen className="w-4 h-4 text-[#d95d39]" />
           <span>离线瓦片与导出文件存放位置</span>
         </div>
 
@@ -218,14 +220,31 @@ export default function SettingsPanel() {
               key={opt.mode}
               type="button"
               onClick={() => void handlePickMode(opt.mode)}
-              className={`w-full text-left rounded-xl border p-2.5 transition ${
+              className={`atlas-press w-full text-left rounded-2xl p-3 transition ${
                 settings.storageLocationMode === opt.mode
-                  ? 'border-orange-500 bg-orange-50/70'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'bg-[#1e5641] text-[#f6f2e9]'
+                  : 'bg-[#eae3d2]/75 text-[#1c2420] hover:bg-[#eae3d2]'
               }`}
             >
-              <div className="text-xs font-semibold text-slate-800">{opt.title}</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold">{opt.title}</div>
+                <span
+                  className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${
+                    settings.storageLocationMode === opt.mode
+                      ? 'border-[#f6f2e9] bg-[#d95d39]'
+                      : 'border-[#8c928c]'
+                  }`}
+                />
+              </div>
+              <div
+                className={`text-[11px] mt-0.5 leading-relaxed ${
+                  settings.storageLocationMode === opt.mode
+                    ? 'text-[#f6f2e9]/80'
+                    : 'text-[#5f6862]'
+                }`}
+              >
+                {opt.desc}
+              </div>
             </button>
           ))}
         </div>
@@ -237,43 +256,45 @@ export default function SettingsPanel() {
               value={customSubPath}
               onChange={(e) => setCustomSubPath(e.target.value)}
               placeholder="如：MyMaps/Trip2026"
-              className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5"
+              className="flex-1 text-xs font-instrument bg-[#eae3d2]/60 border border-[#1c2420]/10 rounded-xl px-3 py-2 outline-none focus:border-[#1e5641]"
             />
             <button
               type="button"
               onClick={() => void updateSettings({ customStoragePath: customSubPath })}
-              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs"
+              className="atlas-press px-4 py-2 rounded-full bg-[#1c2420] text-[#f6f2e9] text-xs font-semibold"
             >
               应用
             </button>
           </div>
         )}
 
-        <p className="text-[11px] text-slate-500 bg-slate-50 rounded-lg px-2.5 py-1.5">
-          当前生效：<b>{getStorageDisplayLabel(settings)}</b>
+        <p className="text-[11px] text-[#5f6862] bg-[#eae3d2]/60 rounded-xl px-3 py-2">
+          当前生效：<b className="font-instrument text-[#1c2420]">{getStorageDisplayLabel(settings)}</b>
         </p>
 
-        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-[#1c2420] cursor-pointer px-1">
           <input
             type="checkbox"
             checked={settings.autoCacheViewedTiles}
             onChange={(e) => void updateSettings({ autoCacheViewedTiles: e.target.checked })}
-            className="accent-slate-900"
+            className="accent-[#1e5641]"
           />
           <span>浏览在线地图时自动缓存瓦片供离线回看</span>
         </label>
 
         {storageInfo && (
-          <div className="rounded-xl border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2 text-[11px]">
-            <div className="text-slate-600">
-              缓存瓦片：<b>{storageInfo.tileCount}</b> 张（{formatBytes(storageInfo.tileBytes)}）
+          <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px]">
+            <div className="text-[#5f6862] leading-relaxed">
+              缓存瓦片：<b className="font-instrument text-[#1c2420]">{storageInfo.tileCount}</b> 张（
+              <span className="font-instrument">{formatBytes(storageInfo.tileBytes)}</span>）
               <br />
-              现场照片：<b>{storageInfo.photoCount}</b> 张（{formatBytes(storageInfo.photoBytes)}）
+              现场照片：<b className="font-instrument text-[#1c2420]">{storageInfo.photoCount}</b> 张（
+              <span className="font-instrument">{formatBytes(storageInfo.photoBytes)}</span>）
             </div>
             <button
               type="button"
               onClick={handleClearCache}
-              className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 font-medium"
+              className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#d95d39]/14 text-[#b43c2a] hover:bg-[#d95d39]/22 font-semibold"
             >
               <Trash2 className="w-3.5 h-3.5" />
               清缓存
@@ -283,12 +304,12 @@ export default function SettingsPanel() {
       </section>
 
       {/* 体验与引导 */}
-      <section className="space-y-2 pt-2 border-t border-slate-100">
+      <section className="space-y-2 pt-4 border-t border-[#1c2420]/10">
         <div className="flex gap-2">
           <button
             type="button"
             onClick={() => void loadDemoTripData()}
-            className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold"
+            className="atlas-press flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-full bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-semibold"
           >
             <Sparkles className="w-3.5 h-3.5" />
             载入广州示例点
@@ -296,7 +317,7 @@ export default function SettingsPanel() {
           <button
             type="button"
             onClick={() => void clearDemoPois()}
-            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50"
+            className="atlas-press px-4 py-2.5 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-xs font-semibold text-[#1c2420]"
           >
             清演示点
           </button>
@@ -304,7 +325,7 @@ export default function SettingsPanel() {
         <button
           type="button"
           onClick={() => void updateSettings({ onboardingCompleted: false })}
-          className="w-full py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center gap-1"
+          className="atlas-press w-full py-2 rounded-full bg-[#eae3d2]/60 hover:bg-[#eae3d2] text-[11px] font-medium text-[#5f6862] hover:text-[#1c2420] inline-flex items-center justify-center gap-1"
         >
           <HelpCircle className="w-3.5 h-3.5" />
           重新查看新手引导

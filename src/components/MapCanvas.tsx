@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { formatDuration } from '../geo/distance';
 import { isRouteStale } from '../geo/routeState';
-import { MapController } from '../map/MapController';
+import { MapController, type RouteOptionRenderItem } from '../map/MapController';
 import { getActiveTripPoisSorted, useAppStore } from '../store/useAppStore';
 import type { CachedRoute } from '../types/models';
 
@@ -26,6 +27,8 @@ export function MapCanvas() {
   const mapCommand = useAppStore((s) => s.mapCommand);
 
   const setSelectedPoiId = useAppStore((s) => s.setSelectedPoiId);
+  const selectSingleRouteOption = useAppStore((s) => s.selectSingleRouteOption);
+  const selectActiveTripRouteOption = useAppStore((s) => s.selectActiveTripRouteOption);
   const setPendingPin = useAppStore((s) => s.setPendingPin);
   const setPendingBbox = useAppStore((s) => s.setPendingBbox);
   const setDrawBoxMode = useAppStore((s) => s.setDrawBoxMode);
@@ -37,12 +40,19 @@ export function MapCanvas() {
     if (!containerRef.current) return;
     const controller = new MapController(containerRef.current, settings, {
       onSelectPoi: (id) => setSelectedPoiId(id),
+      onSelectRouteOption: (optionId, scope) => {
+        if (scope === 'preview') {
+          selectSingleRouteOption(optionId);
+        } else {
+          void selectActiveTripRouteOption(optionId);
+        }
+      },
       onLongPressMap: (coord) =>
         setPendingPin({ lonWgs84: coord.lon, latWgs84: coord.lat }),
       onBoxDrawn: (bbox) => {
         setPendingBbox(bbox);
         setDrawBoxMode(false);
-        showToast('已框选离线下载区域，请调整缩放层级后开始下载', 'success');
+        showToast('已框选离线区域，调整缩放级别即可下载', 'success');
       },
       onViewChange: (center, zoom, rotation) => setMapViewState(center, zoom, rotation),
     });
@@ -75,7 +85,26 @@ export function MapCanvas() {
     const orderedTripPois = getActiveTripPoisSorted(pois, activeTripId);
     const stale = isRouteStale(activeTripRoute, orderedTripPois);
 
+    let tripRouteOptions: RouteOptionRenderItem[] | undefined;
+    if (activeTripRoute?.alternatives && activeTripRoute.alternatives.length > 0) {
+      const selectedId =
+        activeTripRoute.selectedOptionId ?? activeTripRoute.alternatives[0].id;
+      tripRouteOptions = activeTripRoute.alternatives.map((opt, idx) => {
+        const isSel = opt.id === selectedId;
+        const km = (opt.distanceM / 1000).toFixed(1);
+        const dur = formatDuration(opt.durationS).replace(/\s+/g, '');
+        return {
+          id: opt.id,
+          label: opt.label,
+          shortLabel: isSel ? `主选 · ${dur} · ${km}km` : `方案${idx + 1} · ${dur}`,
+          segments: opt.segments,
+          selected: isSel,
+        };
+      });
+    }
+
     let previewRoute: CachedRoute | undefined;
+    let previewRouteOptions: RouteOptionRenderItem[] | undefined;
     if (singleRoutePreview && singleRoutePreview.options.length > 0) {
       const opt =
         singleRoutePreview.options.find((o) => o.id === singleRoutePreview.selectedOptionId) ??
@@ -91,6 +120,18 @@ export function MapCanvas() {
         isSinglePoint: true,
         updatedAt: Date.now(),
       };
+      previewRouteOptions = singleRoutePreview.options.map((o, idx) => {
+        const isSel = o.id === opt.id;
+        const km = (o.distanceM / 1000).toFixed(1);
+        const dur = formatDuration(o.durationS).replace(/\s+/g, '');
+        return {
+          id: o.id,
+          label: o.label,
+          shortLabel: isSel ? `主选 · ${dur} · ${km}km` : `方案${idx + 1} · ${dur}`,
+          segments: o.segments,
+          selected: isSel,
+        };
+      });
     }
 
     controllerRef.current?.syncPoisAndRoute(
@@ -100,7 +141,9 @@ export function MapCanvas() {
       {
         activeTripRoute,
         activeTripRouteStale: stale,
+        tripRouteOptions,
         previewRoute,
+        previewRouteOptions,
         navRoute: navigationSession?.route,
         navDestPoiId: navigationSession?.destPoiId,
       },
@@ -150,7 +193,7 @@ export function MapCanvas() {
   return (
     <div
       ref={containerRef}
-      className={`w-full h-full relative bg-slate-200 ${drawBoxMode ? 'cursor-crosshair' : ''}`}
+      className={`w-full h-full relative bg-[#eae3d2] ${drawBoxMode ? 'cursor-crosshair' : ''}`}
       aria-label="主地图画布"
     />
   );

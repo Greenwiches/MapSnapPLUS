@@ -2,14 +2,15 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import {
+  Compass,
   Download,
   FileOutput,
   Layers,
-  Map as MapIcon,
   Settings,
   Sparkles,
   X,
 } from 'lucide-react';
+import { CartographicFrame } from './components/CartographicFrame';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { LayerPanel } from './components/LayerPanel';
 import { ManualPinModal } from './components/ManualPinModal';
@@ -29,12 +30,12 @@ const ExportPanel = lazy(() => import('./components/ExportPanel'));
 const SettingsPanel = lazy(() => import('./components/SettingsPanel'));
 const ShareCardModal = lazy(() => import('./components/ShareCardModal'));
 
-const TABS: Array<{ id: ActiveTab; label: string; Icon: typeof MapIcon }> = [
-  { id: 'trip', label: '收藏', Icon: MapIcon },
-  { id: 'layers', label: '图层', Icon: Layers },
-  { id: 'offline', label: '离线', Icon: Download },
-  { id: 'export', label: '导出', Icon: FileOutput },
-  { id: 'settings', label: '设置', Icon: Settings },
+const TABS: Array<{ id: ActiveTab; label: string; eyebrow: string; Icon: typeof Compass }> = [
+  { id: 'trip', label: '图志', eyebrow: 'FIELD LOG', Icon: Compass },
+  { id: 'layers', label: '图层', eyebrow: 'MAP SHEETS', Icon: Layers },
+  { id: 'offline', label: '离线', eyebrow: 'ARCHIVE', Icon: Download },
+  { id: 'export', label: '导览', eyebrow: 'IO & BACKUP', Icon: FileOutput },
+  { id: 'settings', label: '设置', eyebrow: 'INSTRUMENTS', Icon: Settings },
 ];
 
 export function App() {
@@ -63,17 +64,16 @@ export function App() {
     void init();
   }, [init]);
 
-  // 实时监听设备网络状态（Capacitor Native / Web 双端）
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-      let handlePromise = Network.getStatus().then((st) => setIsOnline(st.connected));
+      const p = Network.getStatus().then((st) => setIsOnline(st.connected));
       let listenerRemove: (() => Promise<void>) | null = null;
       void Network.addListener('networkStatusChange', (st) => {
         setIsOnline(st.connected);
       }).then((h) => {
         listenerRemove = () => h.remove();
       });
-      void handlePromise;
+      void p;
       return () => {
         if (listenerRemove) void listenerRemove();
       };
@@ -97,13 +97,17 @@ export function App() {
         return <OfflinePanel />;
       case 'export':
         return (
-          <Suspense fallback={<div className="p-4 text-xs text-slate-400">加载导出模块...</div>}>
+          <Suspense
+            fallback={<div className="p-5 text-xs text-[#5f6862]">展开归档卷宗...</div>}
+          >
             <ExportPanel />
           </Suspense>
         );
       case 'settings':
         return (
-          <Suspense fallback={<div className="p-4 text-xs text-slate-400">加载设置模块...</div>}>
+          <Suspense
+            fallback={<div className="p-5 text-xs text-[#5f6862]">校准仪器配置...</div>}
+          >
             <SettingsPanel />
           </Suspense>
         );
@@ -112,7 +116,7 @@ export function App() {
     }
   };
 
-  const tabTitle = TABS.find((t) => t.id === activeTab)?.label ?? '收藏';
+  const tabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
   const showZoomHint =
     !navigationSession &&
     !panelOpen &&
@@ -124,71 +128,84 @@ export function App() {
   const hideBottomDock = Boolean(navigationSession || selectedPoiId || singleRoutePreview);
 
   return (
-    <div className="w-full h-full relative overflow-hidden bg-slate-200">
+    <div className="w-full h-full relative overflow-hidden bg-[#eae3d2]">
       {/* 100% 全屏主地图画布 */}
       <MapCanvas />
 
-      {/* 顶部悬浮搜索栏（导航模式下隐藏） */}
+      {/* 复古博物测绘图廓微框 & 经纬坐标铭牌 */}
+      <CartographicFrame />
+
+      {/* 顶部悬浮圆润搜索舱 */}
       {!navigationSession && (
-        <div className="fixed top-3 left-3 right-3 md:max-w-[460px] z-30 safe-top pointer-events-none">
+        <div className="fixed top-3.5 left-3.5 right-3.5 md:max-w-[468px] z-30 safe-top pointer-events-none">
           <div className="pointer-events-auto">
             <TopSearchBar />
           </div>
         </div>
       )}
 
-      {/* 框选下载模式提示条 */}
+      {/* 框选下载模式提示胶囊 */}
       {drawBoxMode && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 bg-sky-600 text-white text-xs font-semibold px-4 py-1.5 rounded-full shadow-lg">
-          请在地图上按住并拖拽框选离线下载区域
+        <div className="fixed top-[78px] left-1/2 -translate-x-1/2 z-30 bg-[#b88028] text-[#f6f2e9] text-xs font-semibold px-4 py-2 rounded-full shadow-lg">
+          在图上按住并拖拽，圈定要收藏的离线图幅
         </div>
       )}
 
-      {/* 右侧浮动专业地图控件（缩放 / Z层级 / 指北针 / 视野适配 / 定位） */}
-      <div className="fixed right-3 top-20 md:top-3 z-20 safe-top">
+      {/* 右侧圆润药丸仪器控制柱 */}
+      <div className="fixed right-3.5 top-[78px] md:top-3.5 z-20 safe-top">
         <MapFloatingControls />
       </div>
 
-      {/* 低缩放提示：放大显示全部永久收藏点 */}
+      {/* 低缩放提示：放大浮现永久收藏点（移动端抬高以避开比例尺） */}
       {showZoomHint && (
         <button
           type="button"
           onClick={() => zoomBy(Math.ceil(settings.poiRevealZoom - mapZoom))}
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 bg-slate-900/88 hover:bg-slate-900 backdrop-blur-md text-white text-xs font-medium px-3.5 py-2 rounded-full shadow-lg inline-flex items-center gap-1.5 transition"
+          className="fixed bottom-[122px] md:bottom-[88px] left-1/2 -translate-x-1/2 z-20 atlas-press bg-[#1c2420]/90 hover:bg-[#1c2420] backdrop-blur-md text-[#f6f2e9] text-xs font-medium px-4 py-2 rounded-full shadow-lg inline-flex items-center gap-2 whitespace-nowrap"
         >
-          <Sparkles className="w-3.5 h-3.5 text-orange-400" />
+          <Sparkles className="w-3.5 h-3.5 text-[#d95d39]" />
           <span>
-            放大至 Z{settings.poiRevealZoom} 查看 {pois.length} 个永久收藏点
+            放大至 <span className="font-instrument">Z{settings.poiRevealZoom}</span> 浮现{' '}
+            <span className="font-instrument">{pois.length}</span> 处图钉收藏
           </span>
         </button>
       )}
 
-      {/* 按需滑出悬浮面板（桌面左侧悬浮卡片 / 手机底部半屏抽屉，默认收起） */}
+      {/* 按需展开的圆润羊皮纸工作台（桌面左侧悬浮 / 手机底部抽屉） */}
       {panelOpen && !navigationSession && (
-        <aside className="fixed z-35 bottom-0 left-0 right-0 h-[56vh] md:bottom-auto md:top-[68px] md:left-3 md:right-auto md:w-[372px] md:h-[calc(100dvh-180px)] bg-white rounded-t-3xl md:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden safe-bottom">
-          <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/70">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-slate-900">{tabTitle}</span>
-              <span className="text-[10px] text-slate-400">MapSnapPLUS v2</span>
+        <aside className="fixed z-35 bottom-0 left-0 right-0 h-[60vh] md:bottom-auto md:top-[76px] md:left-3.5 md:right-auto md:w-[376px] md:h-[calc(100dvh-166px)] atlas-surface rounded-t-[28px] md:rounded-[28px] flex flex-col overflow-hidden safe-bottom">
+          {/* 手机底部抽屉抓手条 */}
+          <div className="md:hidden flex justify-center pt-2 pb-0.5 shrink-0">
+            <span className="w-9 h-1 rounded-full bg-[#1c2420]/15" />
+          </div>
+
+          <div className="px-5 pt-2.5 pb-3 border-b border-[#1c2420]/8 flex items-center justify-between shrink-0">
+            <div>
+              <p className="text-[9px] font-instrument tracking-[0.18em] text-[#b88028] font-semibold uppercase">
+                {tabMeta.eyebrow}
+              </p>
+              <h2 className="text-lg font-bold font-editorial text-[#1c2420] leading-tight mt-0.5">
+                {tabMeta.label}
+              </h2>
             </div>
             <button
               type="button"
               onClick={closePanel}
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-900"
               aria-label="关闭面板"
+              className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden bg-[#f6f2e9]">
             {initialized ? renderPanel() : null}
           </div>
         </aside>
       )}
 
-      {/* 底部居中悬浮轻导航栏 Dock */}
+      {/* 苹果圆润浮动胶囊 Dock */}
       {!hideBottomDock && (
-        <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 bg-white border border-slate-200/90 shadow-xl rounded-2xl px-1.5 py-1 flex items-center gap-0.5 whitespace-nowrap safe-bottom">
+        <nav className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 atlas-glass rounded-full p-1.5 flex items-center gap-0.5 whitespace-nowrap safe-bottom">
           {TABS.map(({ id, label, Icon }) => {
             const active = panelOpen && activeTab === id;
             return (
@@ -196,13 +213,13 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => (active ? closePanel() : openTab(id))}
-                className={`shrink-0 min-w-[54px] px-2.5 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-medium whitespace-nowrap transition ${
+                className={`atlas-press shrink-0 min-w-[58px] px-3 py-1.5 rounded-full flex flex-col items-center gap-0.5 text-[10px] font-semibold whitespace-nowrap ${
                   active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-[#1e5641] text-[#f6f2e9] shadow-sm'
+                    : 'text-[#5f6862] hover:bg-[#eae3d2]/80 hover:text-[#1c2420]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4" strokeWidth={active ? 2.2 : 1.8} />
                 <span>{label}</span>
               </button>
             );
@@ -223,15 +240,15 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Toast 消息提示（支持“撤销”按钮，置于搜索栏下方避免遮挡） */}
+      {/* 松烟深墨圆胶囊 Toast（支持撤销） */}
       {toast && (
         <div
-          className={`fixed z-50 left-1/2 -translate-x-1/2 top-[68px] md:top-[68px] px-4 py-2 rounded-full shadow-xl text-xs font-semibold text-white max-w-[92vw] flex items-center gap-2.5 ${
+          className={`fixed z-50 left-1/2 -translate-x-1/2 top-[76px] px-4 py-2 rounded-full shadow-xl text-xs font-medium text-[#f6f2e9] max-w-[92vw] flex items-center gap-2.5 ${
             toast.tone === 'error'
-              ? 'bg-rose-600'
+              ? 'bg-[#b43c2a]'
               : toast.tone === 'success'
-              ? 'bg-emerald-600'
-              : 'bg-slate-900'
+              ? 'bg-[#1e5641]'
+              : 'bg-[#1c2420]'
           }`}
         >
           <span className="truncate">{toast.text}</span>
@@ -243,7 +260,7 @@ export function App() {
                 clearToast();
                 fn();
               }}
-              className="shrink-0 underline font-bold text-amber-300 hover:text-white"
+              className="shrink-0 underline font-bold text-[#f3c677] hover:text-white"
             >
               {toast.actionLabel}
             </button>
@@ -251,7 +268,7 @@ export function App() {
           <button
             type="button"
             onClick={clearToast}
-            className="shrink-0 opacity-75 hover:opacity-100"
+            className="shrink-0 opacity-70 hover:opacity-100"
             aria-label="关闭提示"
           >
             <X className="w-3.5 h-3.5" />

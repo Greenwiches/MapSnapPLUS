@@ -19,6 +19,7 @@ import { inverseFromLayerDatum, transformForLayerDatum } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
 import { computePoiRenderMode } from '../geo/lod';
 import { findAncestorTileCrop } from '../geo/overzoom';
+import { pickDistinctLabelCoord } from '../geo/routeLabelPosition';
 import { buildTileUrl } from '../services/wmts';
 import { getTileBlob, putTileBlob } from '../storage/blobAdapter';
 import type {
@@ -29,6 +30,7 @@ import type {
   DatumType,
   GpsPosition,
   LayerConfig,
+  RouteSegment,
   SavedPoi,
   SearchPoiCandidate,
 } from '../types/models';
@@ -40,9 +42,9 @@ const OFFLINE_PLACEHOLDER_DATA_URL = (() => {
   c.height = 256;
   const ctx = c.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = '#f1f5f9';
+  ctx.fillStyle = '#f2ede1';
   ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = '#e2e8f0';
+  ctx.strokeStyle = '#e0d7c3';
   ctx.lineWidth = 1;
   for (let i = 0; i <= 256; i += 64) {
     ctx.beginPath();
@@ -54,10 +56,10 @@ const OFFLINE_PLACEHOLDER_DATA_URL = (() => {
     ctx.lineTo(256, i);
     ctx.stroke();
   }
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = '#8d8676';
   ctx.font = '11px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('离线未下载区域', 128, 128);
+  ctx.fillText('离线未绘区域', 128, 128);
   return c.toDataURL('image/png');
 })();
 
@@ -109,8 +111,17 @@ async function renderOverzoomFromAncestor(
   return null;
 }
 
+export interface RouteOptionRenderItem {
+  id: string;
+  label: string;
+  shortLabel: string;
+  segments: RouteSegment[];
+  selected: boolean;
+}
+
 export interface MapCallbacks {
   onSelectPoi: (poiId: string | null) => void;
+  onSelectRouteOption: (optionId: string, scope: 'preview' | 'trip') => void;
   onLongPressMap: (coordWgs84: CoordinateWgs84) => void;
   onBoxDrawn: (bboxWgs84: BBoxWgs84) => void;
   onViewChange: (centerWgs84: CoordinateWgs84, zoom: number, rotationRad: number) => void;
@@ -119,7 +130,9 @@ export interface MapCallbacks {
 export interface MapRouteSyncPayload {
   activeTripRoute?: CachedRoute;
   activeTripRouteStale?: boolean;
+  tripRouteOptions?: RouteOptionRenderItem[];
   previewRoute?: CachedRoute;
+  previewRouteOptions?: RouteOptionRenderItem[];
   navRoute?: CachedRoute;
   navDestPoiId?: string;
 }
@@ -133,6 +146,7 @@ export class MapController {
 
   private chainSource = new VectorSource();
   private routeSource = new VectorSource();
+  private routeLabelSource = new VectorSource();
   private bboxSource = new VectorSource();
   private poiSource = new VectorSource();
   private previewSource = new VectorSource();
@@ -147,6 +161,7 @@ export class MapController {
 
   constructor(target: HTMLElement, initialSettings: AppSettings, callbacks: MapCallbacks) {
     this.settingsRef = initialSettings;
+    this.lastPoiRevealZoom = initialSettings.poiRevealZoom ?? 13;
     this.callbacks = callbacks;
 
     const chainLayer = new VectorLayer({
@@ -156,18 +171,19 @@ export class MapController {
         const label = feat.get('label') as string | undefined;
         return new Style({
           stroke: new Stroke({
-            color: 'rgba(249, 115, 22, 0.72)',
+            color: 'rgba(217, 93, 57, 0.72)',
             width: 2.5,
-            lineDash: [8, 7],
+            lineDash: [7, 7],
+            lineCap: 'round',
           }),
           text: label
             ? new Text({
                 text: label,
-                font: '600 11px sans-serif',
-                fill: new Fill({ color: '#9a3412' }),
-                backgroundFill: new Fill({ color: 'rgba(255,255,255,0.9)' }),
-                backgroundStroke: new Stroke({ color: 'rgba(249,115,22,0.45)', width: 1 }),
-                padding: [2, 5, 2, 5],
+                font: '600 11px "JetBrains Mono", "SF Mono", Consolas, monospace',
+                fill: new Fill({ color: '#1c2420' }),
+                backgroundFill: new Fill({ color: 'rgba(246, 242, 233, 0.94)' }),
+                backgroundStroke: new Stroke({ color: 'rgba(217, 93, 57, 0.45)', width: 1 }),
+                padding: [2, 6, 2, 6],
               })
             : undefined,
         });
@@ -180,38 +196,72 @@ export class MapController {
       style: (feat) => {
         const stale = Boolean(feat.get('stale'));
         const kind = feat.get('kind') as string | undefined;
+        const isSelected = feat.get('selected') !== false;
+
         if (stale) {
           return [
             new Style({
+              zIndex: 1,
               stroke: new Stroke({
-                color: 'rgba(255,255,255,0.7)',
-                width: 6,
-                lineDash: [10, 8],
+                color: 'rgba(246, 242, 233, 0.78)',
+                width: 6.5,
+                lineDash: [9, 8],
+                lineCap: 'round',
               }),
             }),
             new Style({
+              zIndex: 2,
               stroke: new Stroke({
-                color: '#94a3b8',
+                color: '#8f9690',
                 width: 3.5,
-                lineDash: [10, 8],
+                lineDash: [9, 8],
+                lineCap: 'round',
               }),
             }),
           ];
         }
-        const mainColor = kind === 'nav' ? '#10b981' : '#0284c7';
+
+        // 未选中的备选路线：圆润柔和暖灰绿宽线，置于主路线下方
+        if (!isSelected) {
+          return [
+            new Style({
+              zIndex: 2,
+              stroke: new Stroke({
+                color: 'rgba(246, 242, 233, 0.92)',
+                width: 9,
+                lineCap: 'round',
+                lineJoin: 'round',
+              }),
+            }),
+            new Style({
+              zIndex: 3,
+              stroke: new Stroke({
+                color: '#8a9d92',
+                width: 5.2,
+                lineCap: 'round',
+                lineJoin: 'round',
+              }),
+            }),
+          ];
+        }
+
+        // 主选路线：复古国家公园松石深绿（导航态为更亮翡翠绿），羊皮纸宽外描边
+        const mainColor = kind === 'nav' ? '#2a7b5c' : '#1e5641';
         return [
           new Style({
+            zIndex: 10,
             stroke: new Stroke({
-              color: 'rgba(255, 255, 255, 0.96)',
-              width: kind === 'nav' ? 10 : 8.5,
+              color: 'rgba(246, 242, 233, 0.98)',
+              width: kind === 'nav' ? 12 : 11,
               lineCap: 'round',
               lineJoin: 'round',
             }),
           }),
           new Style({
+            zIndex: 11,
             stroke: new Stroke({
               color: mainColor,
-              width: kind === 'nav' ? 6.5 : 5,
+              width: kind === 'nav' ? 7 : 6.2,
               lineCap: 'round',
               lineJoin: 'round',
             }),
@@ -220,12 +270,40 @@ export class MapController {
       },
     });
 
+    // 路线悬浮胶囊标签层（点击可切换备选方案）
+    const routeLabelLayer = new VectorLayer({
+      source: this.routeLabelSource,
+      zIndex: 32,
+      style: (feat) => {
+        const text = String(feat.get('text') ?? '');
+        const selected = Boolean(feat.get('selected'));
+        return new Style({
+          zIndex: selected ? 20 : 10,
+          text: new Text({
+            text,
+            font: selected
+              ? '700 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
+              : '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+            fill: new Fill({ color: selected ? '#f6f2e9' : '#1c2420' }),
+            backgroundFill: new Fill({
+              color: selected ? '#1e5641' : 'rgba(246, 242, 233, 0.96)',
+            }),
+            backgroundStroke: new Stroke({
+              color: selected ? '#f6f2e9' : 'rgba(28, 36, 32, 0.25)',
+              width: selected ? 2 : 1.2,
+            }),
+            padding: [4, 9, 4, 9],
+          }),
+        });
+      },
+    });
+
     const bboxLayer = new VectorLayer({
       source: this.bboxSource,
-      zIndex: 30,
+      zIndex: 28,
       style: new Style({
-        fill: new Fill({ color: 'rgba(14, 165, 233, 0.14)' }),
-        stroke: new Stroke({ color: '#0284c7', width: 2.5, lineDash: [6, 5] }),
+        fill: new Fill({ color: 'rgba(184, 128, 40, 0.12)' }),
+        stroke: new Stroke({ color: '#b88028', width: 2.5, lineDash: [7, 5] }),
       }),
     });
 
@@ -241,16 +319,16 @@ export class MapController {
       style: (feat) =>
         new Style({
           image: new CircleStyle({
-            radius: 10,
-            fill: new Fill({ color: '#2563eb' }),
-            stroke: new Stroke({ color: '#ffffff', width: 3 }),
+            radius: 10.5,
+            fill: new Fill({ color: '#1e5641' }),
+            stroke: new Stroke({ color: '#f6f2e9', width: 3 }),
           }),
           text: new Text({
             text: String(feat.get('name') ?? ''),
             offsetY: -22,
-            font: '700 12px sans-serif',
-            fill: new Fill({ color: '#1e3a8a' }),
-            stroke: new Stroke({ color: '#ffffff', width: 4 }),
+            font: '700 12px "Songti SC", Georgia, serif',
+            fill: new Fill({ color: '#1e5641' }),
+            stroke: new Stroke({ color: '#f6f2e9', width: 4.5 }),
           }),
         }),
     });
@@ -262,15 +340,15 @@ export class MapController {
         const kind = feat.get('kind');
         if (kind === 'accuracy') {
           return new Style({
-            fill: new Fill({ color: 'rgba(37, 99, 235, 0.14)' }),
-            stroke: new Stroke({ color: 'rgba(37, 99, 235, 0.4)', width: 1.2 }),
+            fill: new Fill({ color: 'rgba(30, 86, 65, 0.14)' }),
+            stroke: new Stroke({ color: 'rgba(30, 86, 65, 0.45)', width: 1.4 }),
           });
         }
         return new Style({
           image: new CircleStyle({
             radius: 8,
-            fill: new Fill({ color: '#2563eb' }),
-            stroke: new Stroke({ color: '#ffffff', width: 3 }),
+            fill: new Fill({ color: '#1e5641' }),
+            stroke: new Stroke({ color: '#f6f2e9', width: 3.2 }),
           }),
         });
       },
@@ -278,7 +356,15 @@ export class MapController {
 
     this.map = new Map({
       target,
-      layers: [chainLayer, routeLayer, bboxLayer, poiLayer, previewLayer, gpsLayer],
+      layers: [
+        chainLayer,
+        routeLayer,
+        bboxLayer,
+        routeLabelLayer,
+        poiLayer,
+        previewLayer,
+        gpsLayer,
+      ],
       controls: [
         new ScaleLine({
           units: 'metric',
@@ -327,21 +413,21 @@ export class MapController {
 
     if (mode === 'hidden') return [];
 
-    const fillColor = visited ? '#10b981' : isCurrentTrip ? '#f97316' : '#0284c7';
+    // 复古博物图志配色：已踏勘翡翠绿 / 当前行程朱砂红 / 其他收藏黄铜色
+    const fillColor = visited ? '#2a7b5c' : isCurrentTrip ? '#d95d39' : '#b88028';
     const haloColor = visited
-      ? 'rgba(16,185,129,0.28)'
+      ? 'rgba(42, 123, 92, 0.25)'
       : isCurrentTrip
-      ? 'rgba(249,115,22,0.32)'
-      : 'rgba(2,132,199,0.28)';
+      ? 'rgba(217, 93, 57, 0.28)'
+      : 'rgba(184, 128, 40, 0.26)';
 
-    // 低缩放简洁圆点态（不堆满文字）
     if (mode === 'dot') {
       return [
         new Style({
           image: new CircleStyle({
-            radius: isCurrentTrip ? 6.5 : 5,
+            radius: isCurrentTrip ? 7 : 5.5,
             fill: new Fill({ color: fillColor }),
-            stroke: new Stroke({ color: '#ffffff', width: 2 }),
+            stroke: new Stroke({ color: '#f6f2e9', width: 2.2 }),
           }),
         }),
       ];
@@ -349,9 +435,9 @@ export class MapController {
 
     const orderLabel = String(feat.get('orderLabel') ?? '');
     const name = String(feat.get('name') ?? '');
-    const radius = selected || isNavigatingTarget ? 15 : isCurrentTrip ? 12.5 : 11;
+    const radius = selected || isNavigatingTarget ? 15.5 : isCurrentTrip ? 13 : 11.5;
 
-    const styles: Style[] = [
+    return [
       new Style({
         image: new CircleStyle({
           radius: selected || isNavigatingTarget ? radius + 8 : radius + 4.5,
@@ -362,26 +448,26 @@ export class MapController {
         image: new CircleStyle({
           radius,
           fill: new Fill({ color: fillColor }),
-          stroke: new Stroke({ color: '#ffffff', width: selected ? 3.5 : 2.5 }),
+          stroke: new Stroke({ color: '#f6f2e9', width: selected ? 3.5 : 2.5 }),
         }),
         text: new Text({
           text: visited ? '✓' : isCurrentTrip ? orderLabel : '★',
-          font: 'bold 11px sans-serif',
-          fill: new Fill({ color: '#ffffff' }),
+          font: '700 11px -apple-system, sans-serif',
+          fill: new Fill({ color: '#f6f2e9' }),
         }),
       }),
       new Style({
         text: new Text({
           text: name,
-          offsetY: -(radius + 13),
-          font: selected || isNavigatingTarget ? '700 13px sans-serif' : '600 12px sans-serif',
-          fill: new Fill({ color: visited ? '#065f46' : '#0f172a' }),
-          stroke: new Stroke({ color: 'rgba(255,255,255,0.96)', width: 4 }),
+          offsetY: -(radius + 14),
+          font: selected || isNavigatingTarget
+            ? '700 13.5px "Songti SC", "STSong", Georgia, serif'
+            : '700 12.5px "Songti SC", "STSong", Georgia, serif',
+          fill: new Fill({ color: visited ? '#164232' : '#1c2420' }),
+          stroke: new Stroke({ color: 'rgba(246, 242, 233, 0.96)', width: 4.5 }),
         }),
       }),
     ];
-
-    return styles;
   }
 
   private bindMapEvents(): void {
@@ -433,12 +519,23 @@ export class MapController {
       this.callbacks.onLongPressMap(wgs);
     });
 
+    this.map.on('pointermove', (evt) => {
+      if (evt.dragging || this.dragBox.getActive()) return;
+      const hit = this.map.hasFeatureAtPixel(evt.pixel, {
+        hitTolerance: 10,
+        layerFilter: (l) => l.getZIndex() === 40 || l.getZIndex() === 32 || l.getZIndex() === 25,
+      });
+      viewport.style.cursor = hit ? 'pointer' : '';
+    });
+
     this.map.on('singleclick', (evt) => {
       if (this.suppressNextClick) {
         this.suppressNextClick = false;
         return;
       }
       if (this.dragBox.getActive()) return;
+
+      // 1) 优先检测 POI
       let hitPoiId: string | null = null;
       this.map.forEachFeatureAtPixel(
         evt.pixel,
@@ -452,7 +549,33 @@ export class MapController {
         },
         { hitTolerance: 10 }
       );
-      this.callbacks.onSelectPoi(hitPoiId);
+      if (hitPoiId) {
+        this.callbacks.onSelectPoi(hitPoiId);
+        return;
+      }
+
+      // 2) 其次检测路线胶囊标签或路线折线（直接图上切换多方案！）
+      let hitRouteOptionId: string | null = null;
+      let hitRouteScope: 'preview' | 'trip' = 'trip';
+      this.map.forEachFeatureAtPixel(
+        evt.pixel,
+        (feature) => {
+          const optId = feature.get('routeOptionId');
+          if (typeof optId === 'string') {
+            hitRouteOptionId = optId;
+            hitRouteScope = feature.get('routeScope') === 'preview' ? 'preview' : 'trip';
+            return true;
+          }
+          return false;
+        },
+        { hitTolerance: 12 }
+      );
+      if (hitRouteOptionId) {
+        this.callbacks.onSelectRouteOption(hitRouteOptionId, hitRouteScope);
+        return;
+      }
+
+      this.callbacks.onSelectPoi(null);
     });
 
     this.map.on('moveend', () => {
@@ -611,6 +734,16 @@ export class MapController {
     return prevDatum !== this.currentDatum;
   }
 
+  private flattenSegments(segments: RouteSegment[]): [number, number][] {
+    const out: [number, number][] = [];
+    for (const seg of segments) {
+      for (const pt of seg.polylineWgs84) {
+        out.push(pt);
+      }
+    }
+    return out;
+  }
+
   syncPoisAndRoute(
     allPois: SavedPoi[],
     activeTripId: string,
@@ -618,29 +751,31 @@ export class MapController {
     routePayload: MapRouteSyncPayload,
     previewCandidate: SearchPoiCandidate | null
   ): void {
-    // 永久保存的全部 POI 均加入图层，由 style 里的 LOD 控制缩放显隐
+    // 1) 永久保存的全部 POI（由 style 里的 LOD 控制缩放显隐）
     this.poiSource.clear();
     const activeSorted = allPois
       .filter((p) => p.tripId === activeTripId)
       .sort((a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt);
 
     for (const p of allPois) {
-      const f = new Feature({
-        geometry: new Point(this.toMapCoord(p.lonWgs84, p.latWgs84)),
-        poiId: p.id,
-        name: p.name,
-        visited: p.visited,
-        selected: p.id === selectedPoiId,
-        isCurrentTrip: p.tripId === activeTripId,
-        isNavigatingTarget: p.id === routePayload.navDestPoiId,
-        orderLabel: String(p.orderIndex + 1),
-      });
-      this.poiSource.addFeature(f);
+      this.poiSource.addFeature(
+        new Feature({
+          geometry: new Point(this.toMapCoord(p.lonWgs84, p.latWgs84)),
+          poiId: p.id,
+          name: p.name,
+          visited: p.visited,
+          selected: p.id === selectedPoiId,
+          isCurrentTrip: p.tripId === activeTripId,
+          isNavigatingTarget: p.id === routePayload.navDestPoiId,
+          orderLabel: String(p.orderIndex + 1),
+        })
+      );
     }
 
-    // 串行虚线（无路网或无单点/导航预览时显示当前行程直线距离示意）
+    // 2) 串行虚线（无路线时显示直线距离示意）
     this.chainSource.clear();
-    const displayRoute = routePayload.navRoute ?? routePayload.previewRoute ?? routePayload.activeTripRoute;
+    const displayRoute =
+      routePayload.navRoute ?? routePayload.previewRoute ?? routePayload.activeTripRoute;
     if (!displayRoute && activeSorted.length >= 2) {
       for (let i = 1; i < activeSorted.length; i++) {
         const a = activeSorted[i - 1];
@@ -649,22 +784,78 @@ export class MapController {
           { lon: a.lonWgs84, lat: a.latWgs84 },
           { lon: b.lonWgs84, lat: b.latWgs84 }
         );
-        const line = new LineString([
-          this.toMapCoord(a.lonWgs84, a.latWgs84),
-          this.toMapCoord(b.lonWgs84, b.latWgs84),
-        ]);
         this.chainSource.addFeature(
           new Feature({
-            geometry: line,
+            geometry: new LineString([
+              this.toMapCoord(a.lonWgs84, a.latWgs84),
+              this.toMapCoord(b.lonWgs84, b.latWgs84),
+            ]),
             label: formatDistance(dist),
           })
         );
       }
     }
 
-    // 路网折线（优先导航 > 单点预览 > 行程缓存路线）
+    // 3) 路网折线与错位可点击方案胶囊标签
     this.routeSource.clear();
-    const drawRoute = (route: CachedRoute | undefined, kind: string, stale = false) => {
+    this.routeLabelSource.clear();
+
+    const drawMultiOptions = (
+      items: RouteOptionRenderItem[],
+      scope: 'preview' | 'trip',
+      stale = false
+    ) => {
+      // 备选路线先画，主选路线最后画压在顶层
+      const ordered = [...items].sort((a, b) => Number(a.selected) - Number(b.selected));
+      const usedLines: [number, number][][] = [];
+
+      // 先记录主选路线折线位置，让备选标签避开主选线
+      const selectedItem = items.find((i) => i.selected) ?? items[0];
+      const primaryFlat = selectedItem ? this.flattenSegments(selectedItem.segments) : [];
+
+      for (const item of ordered) {
+        for (const seg of item.segments) {
+          if (seg.polylineWgs84.length < 2) continue;
+          const coords = seg.polylineWgs84.map(([lon, lat]) => this.toMapCoord(lon, lat));
+          this.routeSource.addFeature(
+            new Feature({
+              geometry: new LineString(coords),
+              kind: scope,
+              selected: item.selected,
+              stale,
+              routeOptionId: item.id,
+              routeScope: scope,
+            })
+          );
+        }
+
+        // 为每条方案在互不重叠位置放置可点击胶囊标签（>1 条或非过期时显示）
+        if (!stale && items.length > 1) {
+          const flat = this.flattenSegments(item.segments);
+          if (flat.length >= 2) {
+            const compareLines = item.selected
+              ? []
+              : primaryFlat.length
+              ? [primaryFlat, ...usedLines]
+              : usedLines;
+            const fallbackRatio = item.selected ? 0.5 : usedLines.length % 2 === 0 ? 0.35 : 0.65;
+            const labelWgs = pickDistinctLabelCoord(flat, compareLines, fallbackRatio);
+            usedLines.push(flat);
+            this.routeLabelSource.addFeature(
+              new Feature({
+                geometry: new Point(this.toMapCoord(labelWgs[0], labelWgs[1])),
+                text: item.shortLabel,
+                selected: item.selected,
+                routeOptionId: item.id,
+                routeScope: scope,
+              })
+            );
+          }
+        }
+      }
+    };
+
+    const drawSingleRoute = (route: CachedRoute | undefined, kind: string, stale = false) => {
       if (!route) return;
       for (const seg of route.segments) {
         if (seg.polylineWgs84.length < 2) continue;
@@ -673,6 +864,7 @@ export class MapController {
           new Feature({
             geometry: new LineString(coords),
             kind,
+            selected: true,
             stale,
           })
         );
@@ -680,14 +872,26 @@ export class MapController {
     };
 
     if (routePayload.navRoute) {
-      drawRoute(routePayload.navRoute, 'nav', false);
+      drawSingleRoute(routePayload.navRoute, 'nav', false);
+    } else if (routePayload.previewRouteOptions && routePayload.previewRouteOptions.length > 0) {
+      drawMultiOptions(routePayload.previewRouteOptions, 'preview', false);
     } else if (routePayload.previewRoute) {
-      drawRoute(routePayload.previewRoute, 'preview', false);
+      drawSingleRoute(routePayload.previewRoute, 'preview', false);
+    } else if (routePayload.tripRouteOptions && routePayload.tripRouteOptions.length > 0) {
+      drawMultiOptions(
+        routePayload.tripRouteOptions,
+        'trip',
+        Boolean(routePayload.activeTripRouteStale)
+      );
     } else {
-      drawRoute(routePayload.activeTripRoute, 'trip', Boolean(routePayload.activeTripRouteStale));
+      drawSingleRoute(
+        routePayload.activeTripRoute,
+        'trip',
+        Boolean(routePayload.activeTripRouteStale)
+      );
     }
 
-    // 搜索预览临时点
+    // 4) 搜索预览临时点
     this.previewSource.clear();
     if (previewCandidate) {
       this.previewSource.addFeature(
@@ -695,7 +899,7 @@ export class MapController {
           geometry: new Point(
             this.toMapCoord(previewCandidate.lonWgs84, previewCandidate.latWgs84)
           ),
-          name: `${previewCandidate.name}（未保存）`,
+          name: `${previewCandidate.name}（未收藏）`,
         })
       );
     }
@@ -767,7 +971,7 @@ export class MapController {
     }
     const ext = boundingExtent(pois.map((p) => this.toMapCoord(p.lonWgs84, p.latWgs84)));
     this.map.getView().fit(ext, {
-      padding: [90, 60, 120, 60],
+      padding: [100, 72, 165, 72],
       duration: 440,
       maxZoom: 16,
     });
@@ -777,12 +981,11 @@ export class MapController {
     const sw = this.toMapCoord(bbox[0], bbox[1]);
     const ne = this.toMapCoord(bbox[2], bbox[3]);
     this.map.getView().fit([sw[0], sw[1], ne[0], ne[1]], {
-      padding: [80, 60, 100, 60],
+      padding: [92, 60, 145, 60],
       duration: 420,
     });
   }
 
-  /** 安全尝试导出当前地图合成画面 DataURL（遇到 CORS 污染时返回 null） */
   captureSnapshotDataUrl(): string | null {
     try {
       const size = this.map.getSize();

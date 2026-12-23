@@ -38,7 +38,6 @@ export function MapFloatingControls() {
   }, []);
 
   const handleLocate = async () => {
-    // 已在持续定位时：再次点击先平滑居中当前位置，不再重复注册监听器
     if (isTrackingGps && gpsPosition && watchIdRef.current !== null) {
       flyTo(gpsPosition.lonWgs84, gpsPosition.latWgs84, Math.max(15, mapZoom));
       return;
@@ -109,9 +108,7 @@ export function MapFloatingControls() {
                 timestamp: update.timestamp,
               });
             },
-            () => {
-              // 静默忽略后续单次定位波动
-            },
+            () => {},
             { enableHighAccuracy: true, maximumAge: 5000 }
           );
         },
@@ -125,49 +122,43 @@ export function MapFloatingControls() {
     }
   };
 
-  const btnCls = (active = false) =>
-    `w-10 h-10 rounded-xl shadow-md border flex items-center justify-center transition ${
-      active
-        ? 'bg-slate-900 text-white border-slate-900'
-        : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/80 hover:bg-slate-50'
-    }`;
-
   const rotationDeg = (mapRotationRad * 180) / Math.PI;
   const showCompass = Math.abs(rotationDeg) > 1;
 
   return (
-    <div className="flex flex-col items-center gap-2 z-20">
+    <div className="flex flex-col items-center gap-2.5 z-20">
       {showCompass && (
         <button
           type="button"
           onClick={resetNorth}
           title="复位正北"
-          className={btnCls(false)}
+          className="atlas-press atlas-glass w-10 h-10 rounded-full flex items-center justify-center text-[#d95d39]"
         >
           <Compass
-            className="w-5 h-5 text-rose-500 transition-transform"
+            className="w-5 h-5 transition-transform"
             style={{ transform: `rotate(${rotationDeg}deg)` }}
           />
         </button>
       )}
 
-      <div className="flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-md border border-slate-200/80 overflow-hidden">
+      {/* 圆润药丸缩放仪器柱 */}
+      <div className="atlas-glass rounded-full flex flex-col items-center overflow-hidden p-0.5">
         <button
           type="button"
           onClick={() => zoomBy(1)}
           title="放大"
-          className="w-10 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 border-b border-slate-200/70"
+          className="atlas-press w-9 h-9 rounded-full flex items-center justify-center text-[#1c2420] hover:bg-[#eae3d2]"
         >
           <Plus className="w-4 h-4" />
         </button>
-        <div className="w-10 py-1 text-center text-[10px] font-bold text-slate-500 bg-slate-50/70 border-b border-slate-200/70">
+        <div className="w-9 py-1 text-center text-[10px] font-instrument font-bold text-[#5f6862]">
           Z{Math.round(mapZoom)}
         </div>
         <button
           type="button"
           onClick={() => zoomBy(-1)}
           title="缩小"
-          className="w-10 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100"
+          className="atlas-press w-9 h-9 rounded-full flex items-center justify-center text-[#1c2420] hover:bg-[#eae3d2]"
         >
           <Minus className="w-4 h-4" />
         </button>
@@ -177,7 +168,7 @@ export function MapFloatingControls() {
         type="button"
         onClick={fitToActivePois}
         title="缩放至当前行程全部点位"
-        className={btnCls(false)}
+        className="atlas-press atlas-glass w-10 h-10 rounded-full flex items-center justify-center text-[#1c2420] hover:bg-[#eae3d2]"
       >
         <Maximize2 className="w-4 h-4" />
       </button>
@@ -186,7 +177,11 @@ export function MapFloatingControls() {
         type="button"
         onClick={() => void handleLocate()}
         title="GPS 定位当前位置"
-        className={btnCls(isTrackingGps)}
+        className={`atlas-press w-10 h-10 rounded-full flex items-center justify-center shadow-md border ${
+          isTrackingGps
+            ? 'bg-[#1e5641] text-[#f6f2e9] border-[#1e5641]'
+            : 'atlas-glass text-[#1c2420] hover:bg-[#eae3d2]'
+        }`}
       >
         <LocateFixed className="w-4 h-4" />
       </button>

@@ -5,7 +5,7 @@ import type { RouteMode } from '../types/models';
 
 const MODES: Array<{ value: RouteMode; label: string; Icon: typeof Footprints }> = [
   { value: 'driving', label: '驾车', Icon: Car },
-  { value: 'transit', label: '公交地铁', Icon: Bus },
+  { value: 'transit', label: '公交', Icon: Bus },
   { value: 'walking', label: '步行', Icon: Footprints },
   { value: 'bicycling', label: '骑行', Icon: Bike },
 ];
@@ -21,24 +21,29 @@ export function RoutePreviewCard() {
   if (!preview) return null;
 
   return (
-    <div className="fixed z-40 bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[440px] bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom">
-      <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+    <div className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[452px] atlas-surface rounded-[28px] overflow-hidden safe-bottom">
+      <div className="px-5 pt-4 pb-2.5 border-b border-[#1c2420]/8 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10px] text-slate-400">到这去</p>
-          <h3 className="text-sm font-bold text-slate-900 truncate">{preview.destName}</h3>
+          <p className="text-[9px] font-instrument tracking-[0.18em] text-[#b88028] font-semibold uppercase">
+            ROUTE OPTIONS · 可点击地图路线切换
+          </p>
+          <h3 className="text-base font-bold font-editorial text-[#1c2420] truncate">
+            前往 {preview.destName}
+          </h3>
         </div>
         <button
           type="button"
           onClick={closeSingleRoutePreview}
-          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          aria-label="关闭路线预览"
+          className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-3 space-y-2.5">
-        {/* 4 种出行方式 */}
-        <div className="grid grid-cols-4 gap-1.5">
+      <div className="p-4 space-y-3 bg-[#f6f2e9]">
+        {/* iOS 分段出行方式选择器 */}
+        <div className="atlas-segmented grid grid-cols-4 gap-1">
           {MODES.map(({ value, label, Icon }) => {
             const active = preview.mode === value;
             return (
@@ -46,10 +51,10 @@ export function RoutePreviewCard() {
                 key={value}
                 type="button"
                 onClick={() => void switchSingleRouteMode(value)}
-                className={`py-1.5 rounded-xl text-[11px] font-medium flex flex-col items-center gap-0.5 border transition ${
+                className={`atlas-press py-1.5 rounded-[13px] text-[11px] font-semibold flex items-center justify-center gap-1 ${
                   active
-                    ? 'bg-sky-600 text-white border-sky-600'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#f6f2e9] text-[#1e5641] shadow-sm'
+                    : 'text-[#5f6862] hover:text-[#1c2420]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -60,14 +65,14 @@ export function RoutePreviewCard() {
         </div>
 
         {preview.loading && (
-          <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
-            <span>正在规划最优方案...</span>
+          <div className="py-5 flex items-center justify-center gap-2 text-xs text-[#5f6862]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#1e5641]" />
+            <span>正在测算多条路线方案…</span>
           </div>
         )}
 
         {preview.error && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex items-center justify-between gap-2">
+          <div className="rounded-2xl bg-[#b88028]/14 p-3 text-xs text-[#6d460d] flex items-center justify-between gap-2">
             <span>{preview.error}</span>
             {preview.error.includes('Key') && (
               <button
@@ -76,7 +81,7 @@ export function RoutePreviewCard() {
                   closeSingleRoutePreview();
                   openTab('settings');
                 }}
-                className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px]"
+                className="atlas-press shrink-0 px-3 py-1.5 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[11px] font-semibold"
               >
                 去填写
               </button>
@@ -86,7 +91,7 @@ export function RoutePreviewCard() {
 
         {!preview.loading && preview.options.length > 0 && (
           <>
-            <div className="space-y-1.5 max-h-40 overflow-y-auto thin-scroll">
+            <div className="grid grid-flow-col auto-cols-[minmax(138px,1fr)] gap-2 overflow-x-auto thin-scroll pb-0.5">
               {preview.options.map((opt) => {
                 const selected = opt.id === preview.selectedOptionId;
                 return (
@@ -94,26 +99,19 @@ export function RoutePreviewCard() {
                     key={opt.id}
                     type="button"
                     onClick={() => selectSingleRouteOption(opt.id)}
-                    className={`w-full text-left rounded-xl border p-2.5 transition ${
+                    className={`atlas-press text-left rounded-2xl p-3 border transition ${
                       selected
-                        ? 'border-sky-500 bg-sky-50/80'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'bg-[#1e5641] text-[#f6f2e9] border-[#1e5641] shadow-sm'
+                        : 'bg-[#eae3d2] text-[#1c2420] border-transparent hover:bg-[#e0d7c3]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 truncate">
-                        {opt.label}
-                      </span>
-                      <span className="text-xs font-bold text-sky-700 shrink-0">
-                        {formatDuration(opt.durationS)}
-                      </span>
+                    <div className="text-[10px] font-semibold opacity-80 truncate">{opt.label}</div>
+                    <div className="text-base font-bold font-instrument mt-0.5">
+                      {formatDuration(opt.durationS)}
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[10.5px] font-instrument opacity-80 mt-0.5 truncate">
                       {formatDistance(opt.distanceM)}
-                      {opt.costYuan !== undefined ? ` · 约 ¥${opt.costYuan}` : ''}
-                      {opt.walkingDistanceM !== undefined
-                        ? ` · 步行 ${formatDistance(opt.walkingDistanceM)}`
-                        : ''}
+                      {opt.costYuan !== undefined ? ` · ¥${opt.costYuan}` : ''}
                     </p>
                   </button>
                 );
@@ -123,10 +121,10 @@ export function RoutePreviewCard() {
             <button
               type="button"
               onClick={startNavigationFromPreview}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="atlas-press w-full py-3 rounded-2xl bg-[#d95d39] hover:bg-[#be4b2a] text-[#f6f2e9] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
             >
               <Navigation className="w-4 h-4" />
-              开始应用内导航（无语音，不跳第三方）
+              沿当前主选路线出发（应用内指引）
             </button>
           </>
         )}

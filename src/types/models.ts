@@ -107,6 +107,7 @@ export interface CachedRoute {
   segments: RouteSegment[];
   isSinglePoint?: boolean;
   transitSummary?: string;
+  selectedOptionId?: string;
   alternatives?: RouteOptionSummary[];
   updatedAt: number;
 }

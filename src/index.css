@@ -3,6 +3,22 @@
 
 :root {
   color-scheme: light;
+  /* Field Atlas · 复古博物图志 × 苹果圆润扁平 设计令牌 */
+  --atlas-paper: #f6f2e9;
+  --atlas-paper-glass: rgba(246, 242, 233, 0.9);
+  --atlas-cream: #eae3d2;
+  --atlas-cream-hover: #e0d7c3;
+  --atlas-ink: #1c2420;
+  --atlas-muted: #5f6862;
+  --atlas-pine: #1e5641;
+  --atlas-pine-dark: #164232;
+  --atlas-cinnabar: #d95d39;
+  --atlas-cinnabar-dark: #be4b2a;
+  --atlas-ochre: #b88028;
+  --atlas-jade: #2a7b5c;
+  --atlas-hairline: rgba(28, 36, 32, 0.1);
+  --atlas-shadow: 0 18px 42px -12px rgba(28, 36, 32, 0.24), 0 4px 12px -4px rgba(28, 36, 32, 0.1);
+  --atlas-shadow-sm: 0 8px 24px -8px rgba(28, 36, 32, 0.18), 0 2px 6px -2px rgba(28, 36, 32, 0.08);
 }
 
 html,
@@ -15,8 +31,56 @@ body,
   overflow: hidden;
   position: fixed;
   inset: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", sans-serif;
+  background-color: var(--atlas-cream);
+  color: var(--atlas-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 复古地图志衬线展示字体（用于标题、地点名、图册眉题） */
+.font-editorial {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  letter-spacing: 0.01em;
+}
+
+/* 仪器等宽数字字体（用于坐标、Z层级、距离与抵达时间） */
+.font-instrument {
+  font-family: "JetBrains Mono", "SF Mono", ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 苹果式圆润扁平浮层表面 */
+.atlas-surface {
+  background-color: var(--atlas-paper);
+  color: var(--atlas-ink);
+  border: 1px solid var(--atlas-hairline);
+  box-shadow: var(--atlas-shadow);
+}
+
+.atlas-glass {
+  background-color: var(--atlas-paper-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  color: var(--atlas-ink);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: var(--atlas-shadow-sm);
+}
+
+/* iOS 分段控制器底槽 */
+.atlas-segmented {
+  background-color: var(--atlas-cream);
+  border-radius: 16px;
+  padding: 3px;
+}
+
+/* 苹果触感微弹性按压 */
+.atlas-press {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease,
+    color 160ms ease, opacity 160ms ease;
+}
+.atlas-press:active {
+  transform: scale(0.96);
 }
 
 .ol-viewport {
@@ -24,10 +88,12 @@ body,
 }
 
 .ol-attribution {
-  font-size: 10px !important;
-  background: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(6px);
-  border-radius: 6px 0 0 0;
+  font-size: 9px !important;
+  background: rgba(246, 242, 233, 0.8) !important;
+  color: var(--atlas-muted) !important;
+  backdrop-filter: blur(8px);
+  border-radius: 10px 0 0 0;
+  padding: 1px 6px !important;
   bottom: 0;
   right: 0;
 }
@@ -37,29 +103,30 @@ body,
 }
 
 .ol-scale-line {
-  background: rgba(255, 255, 255, 0.85) !important;
-  backdrop-filter: blur(6px);
-  border-radius: 8px !important;
-  padding: 2px 6px !important;
-  left: 12px !important;
-  bottom: 76px !important;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  background: rgba(246, 242, 233, 0.9) !important;
+  backdrop-filter: blur(10px);
+  border-radius: 12px !important;
+  border: 1px solid rgba(28, 36, 32, 0.1) !important;
+  padding: 3px 8px !important;
+  left: 14px !important;
+  bottom: 84px !important;
+  box-shadow: 0 4px 12px rgba(28, 36, 32, 0.12);
 }
 
 .ol-scale-line-inner {
-  border-color: #0f172a !important;
-  color: #0f172a !important;
+  border-color: var(--atlas-ink) !important;
+  color: var(--atlas-ink) !important;
+  font-family: "JetBrains Mono", "SF Mono", Consolas, monospace !important;
   font-size: 10px !important;
   font-weight: 600 !important;
 }
 
 @media (min-width: 768px) {
   .ol-scale-line {
-    bottom: 72px !important;
+    bottom: 22px !important;
   }
 }
 
-/* Safe area padding for mobile / notched screens */
 .safe-top {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -67,23 +134,21 @@ body,
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Clean custom scrollbars */
 .thin-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
 }
 .thin-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
+  background: rgba(28, 36, 32, 0.18);
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
+  background: rgba(28, 36, 32, 0.34);
 }
 
-/* Allow text selection inside inputs/textareas */
 input,
 textarea,
 select {

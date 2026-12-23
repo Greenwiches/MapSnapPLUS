@@ -40,7 +40,6 @@ export function NavigationHud() {
     followGpsRef.current = nav?.followGps ?? true;
   }, [nav?.followGps]);
 
-  // 申请屏幕常亮（Wake Lock API）
   useEffect(() => {
     if (!nav) return;
     let wakeLock: WakeLockSentinel | null = null;
@@ -50,16 +49,13 @@ export function NavigationHud() {
         .then((wl) => {
           wakeLock = wl;
         })
-        .catch(() => {
-          // 浏览器环境限制时静默忽略
-        });
+        .catch(() => {});
     }
     return () => {
       void wakeLock?.release();
     };
   }, [nav?.startedAt]);
 
-  // 持续 GPS 监听（非模拟态）
   useEffect(() => {
     if (!nav || nav.simulating) return;
     let capWatchId: string | null = null;
@@ -68,14 +64,13 @@ export function NavigationHud() {
     if (Capacitor.isNativePlatform()) {
       void Geolocation.watchPosition({ enableHighAccuracy: true }, (update) => {
         if (!update) return;
-        const pos = {
+        setGpsPosition({
           lonWgs84: update.coords.longitude,
           latWgs84: update.coords.latitude,
           accuracyM: update.coords.accuracy,
           headingDeg: update.coords.heading ?? undefined,
           timestamp: update.timestamp,
-        };
-        setGpsPosition(pos);
+        });
       }).then((id) => {
         capWatchId = id;
       });
@@ -90,9 +85,7 @@ export function NavigationHud() {
             timestamp: pos.timestamp,
           });
         },
-        () => {
-          // 权限拒绝时不阻断，允许用户点“模拟行进”预览
-        },
+        () => {},
         { enableHighAccuracy: true, maximumAge: 3000 }
       );
     }
@@ -103,7 +96,6 @@ export function NavigationHud() {
     };
   }, [nav?.startedAt, nav?.simulating, setGpsPosition]);
 
-  // 模拟行进（便于室内测试与演示导航 HUD）
   useEffect(() => {
     if (!nav || !nav.simulating) return;
     const { points } = flattenRouteGeometry(nav.route);
@@ -134,7 +126,6 @@ export function NavigationHud() {
     return () => window.clearInterval(timer);
   }, [nav?.simulating, nav?.route, setGpsPosition, flyTo, updateNavigationSession]);
 
-  // 跟随视角
   useEffect(() => {
     if (nav?.followGps && gpsPosition && !nav.simulating) {
       flyTo(gpsPosition.lonWgs84, gpsPosition.latWgs84);
@@ -169,54 +160,51 @@ export function NavigationHud() {
 
   return (
     <>
-      {/* 顶部转向指引黑金条 */}
-      <div className="fixed top-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[460px] z-40 safe-top space-y-2">
-        <div className="rounded-2xl bg-slate-900/96 backdrop-blur-md text-white shadow-2xl border border-slate-700 px-4 py-3 flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-emerald-500 flex items-center justify-center shrink-0">
-            <ArrowUp className="w-6 h-6 text-white" />
+      <div className="fixed top-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[468px] z-40 safe-top space-y-2">
+        <div className="rounded-[24px] bg-[#1c2420] text-[#f6f2e9] shadow-2xl px-4 py-3 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#2a7b5c] flex items-center justify-center shrink-0">
+            <ArrowUp className="w-6 h-6 text-[#f6f2e9]" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] text-emerald-300 font-semibold">
+            <div className="text-[11px] font-instrument text-[#f3c677] font-semibold">
               前方 {formatDistance(projection.distanceToNextStepM)}
             </div>
-            <div className="text-sm font-bold leading-snug line-clamp-2">
+            <div className="text-sm font-bold leading-snug line-clamp-2 font-editorial">
               {projection.nextStep?.instruction ?? `前往 ${nav.destName}`}
             </div>
           </div>
           <button
             type="button"
             onClick={stopNavigation}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
+            className="atlas-press w-9 h-9 rounded-full bg-white/12 hover:bg-white/22 text-[#f6f2e9] flex items-center justify-center shrink-0"
             title="退出导航"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 偏航提示条 */}
         {offRoute && (
-          <div className="rounded-xl bg-amber-500 text-white px-3 py-2 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
+          <div className="rounded-2xl bg-[#b88028] text-[#f6f2e9] px-3.5 py-2 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
             <span className="flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              已偏离路线约 {Math.round(projection.distanceToRouteM)} m
+              偏离路线约 <span className="font-instrument">{Math.round(projection.distanceToRouteM)} m</span>
             </span>
             <button
               type="button"
               onClick={() => void recalculateNavigationRoute()}
-              className="px-2.5 py-1 rounded-lg bg-white text-amber-700 text-[11px] font-bold inline-flex items-center gap-1"
+              className="atlas-press px-3 py-1 rounded-full bg-[#f6f2e9] text-[#6d460d] text-[11px] font-bold inline-flex items-center gap-1"
             >
               <RefreshCw className="w-3 h-3" />
-              重算路线
+              重算
             </button>
           </div>
         )}
 
-        {/* 到达打卡提醒 */}
         {arrived && !dismissedArrive && (
-          <div className="rounded-xl bg-emerald-600 text-white px-3 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
+          <div className="rounded-2xl bg-[#1e5641] text-[#f6f2e9] px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-semibold">
             <span className="flex items-center gap-1.5 truncate">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              已抵达「{nav.destName}」附近
+              已抵达「{nav.destName}」
             </span>
             <div className="flex gap-1.5 shrink-0">
               {destPoi && !destPoi.visited && (
@@ -226,35 +214,35 @@ export function NavigationHud() {
                     void togglePoiVisited(destPoi.id);
                     setDismissedArrive(true);
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-white text-emerald-700 text-[11px] font-bold"
+                  className="atlas-press px-3 py-1 rounded-full bg-[#f6f2e9] text-[#1e5641] text-[11px] font-bold"
                 >
-                  立即打卡
+                  盖章打卡
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setDismissedArrive(true)}
-                className="px-2 py-1 rounded-lg bg-emerald-700/70 text-white text-[11px]"
+                className="px-2 py-1 rounded-full bg-white/15 text-[#f6f2e9] text-[11px]"
               >
-                知道了
+                收起
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* 底部导航状态栏 */}
-      <div className="fixed bottom-3 left-3 right-3 md:left-1/2 md:-translate-x-1/2 md:w-[460px] z-40 safe-bottom">
-        <div className="rounded-2xl bg-white/98 backdrop-blur-md shadow-2xl border border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+      <div className="fixed bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[468px] z-40 safe-bottom">
+        <div className="atlas-surface rounded-[24px] px-4 py-3 flex items-center justify-between gap-2">
           <div>
-            <div className="text-base font-bold text-slate-900">
+            <div className="text-base font-bold font-instrument text-[#1c2420]">
               {formatDuration(projection.remainingDurationS)}
-              <span className="text-xs font-medium text-slate-500 ml-2">
-                剩余 {formatDistance(projection.remainingM)}
+              <span className="text-xs font-medium text-[#5f6862] ml-2">
+                剩 {formatDistance(projection.remainingM)}
               </span>
             </div>
-            <div className="text-[11px] text-slate-500">
-              预计 {etaStr} 抵达 · {nav.destName}
+            <div className="text-[11px] text-[#5f6862]">
+              预计 <span className="font-instrument font-semibold">{etaStr}</span> 抵达 ·{' '}
+              {nav.destName}
             </div>
           </div>
 
@@ -264,14 +252,13 @@ export function NavigationHud() {
               onClick={() => {
                 setDismissedArrive(false);
                 updateNavigationSession({ simulating: !nav.simulating });
-                if (!nav.simulating) showToast('已开启模拟行进预览导航效果', 'info');
+                if (!nav.simulating) showToast('已开启沿线模拟行进', 'info');
               }}
-              className={`px-2.5 py-2 rounded-xl text-[11px] font-semibold flex items-center gap-1 border ${
+              className={`atlas-press px-3 py-2 rounded-full text-[11px] font-semibold flex items-center gap-1 ${
                 nav.simulating
-                  ? 'bg-orange-500 text-white border-orange-500'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  ? 'bg-[#d95d39] text-[#f6f2e9]'
+                  : 'bg-[#eae3d2] text-[#1c2420] hover:bg-[#e0d7c3]'
               }`}
-              title="模拟沿路线行进"
             >
               {nav.simulating ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
               <span>{nav.simulating ? '停止' : '模拟'}</span>
@@ -279,10 +266,10 @@ export function NavigationHud() {
             <button
               type="button"
               onClick={() => updateNavigationSession({ followGps: !nav.followGps })}
-              className={`p-2 rounded-xl border ${
+              className={`atlas-press w-9 h-9 rounded-full flex items-center justify-center ${
                 nav.followGps
-                  ? 'bg-sky-600 text-white border-sky-600'
-                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                  ? 'bg-[#1e5641] text-[#f6f2e9]'
+                  : 'bg-[#eae3d2] text-[#5f6862]'
               }`}
               title="切换视角跟随"
             >
