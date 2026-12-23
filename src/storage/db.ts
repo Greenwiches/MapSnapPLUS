@@ -3,12 +3,20 @@ import { DEFAULT_LAYERS } from '../services/wmts';
 import type {
   AppSettings,
   CachedRoute,
+  CustomImageOverlay,
   LayerConfig,
   OfflineRegion,
   PoiEnrichmentData,
   SavedPoi,
   Trip,
 } from '../types/models';
+
+export interface OverlayBlobRecord {
+  key: string;
+  blob: Blob;
+  sizeBytes: number;
+  createdAt: number;
+}
 
 export interface TileBlobRecord {
   key: string; // `${layerId}/${z}/${x}/${y}`
@@ -47,6 +55,8 @@ export class MapSnapDB extends Dexie {
   photoBlobs!: Table<PhotoBlobRecord, string>;
   kvMeta!: Table<KvMetaRecord, string>;
   poiEnrichments!: Table<PoiEnrichmentData, string>;
+  customOverlays!: Table<CustomImageOverlay, string>;
+  overlayBlobs!: Table<OverlayBlobRecord, string>;
 
   constructor(name = 'mapsnap-plus-db') {
     super(name);
@@ -70,6 +80,19 @@ export class MapSnapDB extends Dexie {
       photoBlobs: 'key, poiId, createdAt',
       kvMeta: 'key',
       poiEnrichments: 'cacheKey, updatedAt',
+    });
+    this.version(3).stores({
+      trips: 'id, createdAt',
+      pois: 'id, tripId, orderIndex, visited, createdAt',
+      cachedRoutes: 'id, tripId, mode, updatedAt',
+      offlineRegions: 'id, status, createdAt',
+      layers: 'id, role, builtin',
+      tileBlobs: 'key, layerId, z, pinned, updatedAt',
+      photoBlobs: 'key, poiId, createdAt',
+      kvMeta: 'key',
+      poiEnrichments: 'cacheKey, updatedAt',
+      customOverlays: 'id, createdAt',
+      overlayBlobs: 'key, createdAt',
     });
   }
 }

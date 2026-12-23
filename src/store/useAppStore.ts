@@ -2,17 +2,22 @@ import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { create } from 'zustand';
 import { haversineDistanceM } from '../geo/distance';
+import { buildSidecarFileNames, buildWorldFileText, WGS84_PRJ_TEXT } from '../geo/georef';
 import { findMatchingSavedPoi } from '../geo/poiMatch';
 import { isRouteStale } from '../geo/routeState';
 import { optimizePoiOrder } from '../geo/tsp';
 import { planAmapRoute, planAmapSingleRoute } from '../services/amap';
 import { buildDemoMultiRoute, buildDemoPois } from '../services/demoData';
 import { fetchPoiEnrichment } from '../services/poiEnrichment';
+import { checkLatestGithubRelease, type GithubReleaseInfo } from '../services/updater';
 import { DEFAULT_LAYERS } from '../services/wmts';
 import {
+  deleteOverlayBlob,
   deletePhotoBlob,
+  putOverlayBlob,
   putPhotoBlob,
   requestPersistentStorage,
+  saveSidecarWorldFile,
 } from '../storage/blobAdapter';
 import {
   db,
@@ -35,10 +40,12 @@ import type {
   CachedRoute,
   ConfirmDialogState,
   CoordinateWgs84,
+  CustomImageOverlay,
   GpsPosition,
   LayerConfig,
   NetworkMode,
   OfflineRegion,
+  PoiAoiGeometry,
   PoiEnrichmentData,
   PoiRelatedGate,
   RouteEndpoint,
@@ -72,15 +79,27 @@ export interface AppState {
   cachedRoutes: CachedRoute[];
   layers: LayerConfig[];
   offlineRegions: OfflineRegion[];
+  customOverlays: CustomImageOverlay[];
+  georefDraft: CustomImageOverlay | null;
+  georefDraftBlob: Blob | null;
+  georefDragMode: 'image' | 'map';
 
   selectedPoiId: string | null;
   previewCandidate: SearchPoiCandidate | null;
+  /** 所有搜索过且未收藏的地点持久化保留在地图上，不因关闭卡片/点空白而消失 */
+  searchedPois: SearchPoiCandidate[];
+  /** 所有已命中并保留在地图上的 AOI 范围 */
+  pinnedAois: Record<string, PoiAoiGeometry>;
   activePoiEnrichment: PoiEnrichmentData | null;
   loadingPoiEnrichment: boolean;
   pendingPin: PendingPinLocation | null;
   routeMode: RouteMode;
   isPlanningRoute: boolean;
   pickRoutePointMode: null | 'origin' | 'destination';
+
+  locationPromptOpen: boolean;
+  availableUpdate: GithubReleaseInfo | null;
+  checkingUpdate: boolean;
 
   singleRoutePreview: SingleRoutePreviewState | null;
   navigationSession: ActiveNavigationSession | null;
@@ -137,6 +156,8 @@ export interface AppState {
   setDrawerExpanded: (state: 'collapsed' | 'half' | 'full') => void;
   setSelectedPoiId: (id: string | null) => void;
   setPreviewCandidate: (c: SearchPoiCandidate | null) => void;
+  openSearchedPoi: (id: string) => void;
+  clearSearchedPoisAndAois: () => void;
   loadPoiEnrichment: (target: {
     id?: string;
     amapId?: string;
@@ -149,12 +170,28 @@ export interface AppState {
   setDrawBoxMode: (enabled: boolean) => void;
   setPendingBbox: (bbox: BBoxWgs84 | null) => void;
   setGpsPosition: (pos: GpsPosition | null) => void;
+  setLocationPromptOpen: (open: boolean) => void;
+  requestAndFetchLocation: (flyWhenDone?: boolean) => Promise<boolean>;
   requestLocationQuietly: () => Promise<void>;
   clearSavedLocation: () => Promise<void>;
   setIsTrackingGps: (tracking: boolean) => void;
   setShareModalOpen: (open: boolean) => void;
   setPickRoutePointMode: (mode: null | 'origin' | 'destination') => void;
   handleMapPickedRoutePoint: (coord: CoordinateWgs84) => Promise<void>;
+
+  checkAppUpdate: (manual?: boolean) => Promise<void>;
+  dismissUpdate: (ignoreVersion?: boolean) => Promise<void>;
+
+  startGeorefOverlay: (draft: CustomImageOverlay, blob?: Blob | null) => void;
+  updateGeorefDraft: (patch: Partial<CustomImageOverlay>) => void;
+  setGeorefDragMode: (mode: 'image' | 'map') => void;
+  confirmGeorefOverlay: () => Promise<void>;
+  cancelGeorefOverlay: () => void;
+  addDirectCustomOverlay: (overlay: CustomImageOverlay, blob?: Blob | null) => Promise<void>;
+  toggleCustomOverlay: (id: string) => Promise<void>;
+  setCustomOverlayOpacity: (id: string, opacity: number) => Promise<void>;
+  reeditCustomOverlay: (id: string) => void;
+  deleteCustomOverlay: (id: string) => Promise<void>;
 
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setNetworkMode: (mode: NetworkMode) => Promise<void>;
@@ -307,15 +344,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   cachedRoutes: [],
   layers: DEFAULT_LAYERS,
   offlineRegions: [],
+  customOverlays: [],
+  georefDraft: null,
+  georefDraftBlob: null,
+  georefDragMode: 'image',
 
   selectedPoiId: null,
   previewCandidate: null,
+  searchedPois: [],
+  pinnedAois: {},
   activePoiEnrichment: null,
   loadingPoiEnrichment: false,
   pendingPin: null,
   routeMode: 'driving',
   isPlanningRoute: false,
   pickRoutePointMode: null,
+
+  locationPromptOpen: false,
+  availableUpdate: null,
+  checkingUpdate: false,
 
   singleRoutePreview: null,
   navigationSession: null,
@@ -352,14 +399,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   setIsOnline: (online) => set({ isOnline: online }),
 
   reloadFromDb: async () => {
-    const [settings, trips, pois, cachedRoutes, layers, offlineRegions] = await Promise.all([
-      loadSettingsFromDb(),
-      db.trips.orderBy('createdAt').toArray(),
-      db.pois.toArray(),
-      db.cachedRoutes.toArray(),
-      db.layers.toArray(),
-      db.offlineRegions.orderBy('createdAt').reverse().toArray(),
-    ]);
+    const [settings, trips, pois, cachedRoutes, layers, offlineRegions, customOverlays] =
+      await Promise.all([
+        loadSettingsFromDb(),
+        db.trips.orderBy('createdAt').toArray(),
+        db.pois.toArray(),
+        db.cachedRoutes.toArray(),
+        db.layers.toArray(),
+        db.offlineRegions.orderBy('createdAt').reverse().toArray(),
+        db.customOverlays.orderBy('createdAt').reverse().toArray(),
+      ]);
 
     const normalizedRegions = offlineRegions.map((r) =>
       r.status === 'downloading' ? { ...r, status: 'paused' as const } : r
@@ -378,6 +427,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       cachedRoutes,
       layers,
       offlineRegions: normalizedRegions,
+      customOverlays,
     });
   },
 
@@ -431,8 +481,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSelectedPoiId: (id) => {
     if (!id) {
-      enrichmentSeq++;
-      set({ selectedPoiId: null, activePoiEnrichment: null, loadingPoiEnrichment: false });
+      // 关闭卡片仅收起详情与临时加载态，保留所有搜索点与 AOI 在地图上！
+      set({ selectedPoiId: null, previewCandidate: null, loadingPoiEnrichment: false });
       return;
     }
     const poi = get().pois.find((p) => p.id === id);
@@ -454,24 +504,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setPreviewCandidate: (c) => {
     if (!c) {
-      set({ previewCandidate: null });
-      if (!get().selectedPoiId) {
-        enrichmentSeq++;
-        set({ activePoiEnrichment: null, loadingPoiEnrichment: false });
-      }
+      // 仅关闭卡片，不清除 searchedPois 与 pinnedAois！
+      set({ previewCandidate: null, loadingPoiEnrichment: false });
       return;
     }
-    // 若搜索结果已在本地收藏中，直接选中原收藏 POI，绝不重复产生第二个点
     const matched = findMatchingSavedPoi(c, get().pois);
     if (matched) {
       get().setSelectedPoiId(matched.id);
       return;
     }
-    set({
-      previewCandidate: c,
-      selectedPoiId: null,
-      panelOpen: false,
-      drawerExpanded: 'collapsed',
+    set((s) => {
+      const exists = s.searchedPois.some((item) => item.id === c.id);
+      return {
+        previewCandidate: c,
+        searchedPois: exists ? s.searchedPois : [...s.searchedPois, c],
+        selectedPoiId: null,
+        panelOpen: false,
+        drawerExpanded: 'collapsed',
+      };
     });
     void get().loadPoiEnrichment({
       amapId: c.id,
@@ -480,13 +530,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       latWgs84: c.latWgs84,
     });
   },
+  openSearchedPoi: (id) => {
+    const found = get().searchedPois.find((c) => c.id === id);
+    if (!found) return;
+    get().setPreviewCandidate(found);
+  },
+  clearSearchedPoisAndAois: () => {
+    enrichmentSeq++;
+    set({
+      searchedPois: [],
+      pinnedAois: {},
+      previewCandidate: null,
+      activePoiEnrichment: null,
+      loadingPoiEnrichment: false,
+    });
+    get().showToast('已清除临时搜索点与范围高亮', 'info');
+  },
   loadPoiEnrichment: async (target) => {
     const seq = ++enrichmentSeq;
     set({ loadingPoiEnrichment: true });
     try {
       const data = await fetchPoiEnrichment(target, get().settings, get().isOnline);
       if (seq === enrichmentSeq) {
-        set({ activePoiEnrichment: data, loadingPoiEnrichment: false });
+        set((s) => ({
+          activePoiEnrichment: data,
+          loadingPoiEnrichment: false,
+          pinnedAois: data.aoi
+            ? { ...s.pinnedAois, [data.aoi.name]: data.aoi }
+            : s.pinnedAois,
+        }));
       }
     } catch {
       if (seq === enrichmentSeq) {
@@ -547,52 +619,95 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
   },
-  requestLocationQuietly: async () => {
-    const { settings } = get();
-    if (settings.locationPermissionPrompted) return;
+  setLocationPromptOpen: (open) => set({ locationPromptOpen: open }),
+  requestAndFetchLocation: async (flyWhenDone = false) => {
     await get().updateSettings({ locationPermissionPrompted: true });
-
     try {
       if (Capacitor.isNativePlatform()) {
-        const perm = await Geolocation.requestPermissions();
-        if (perm.location === 'granted' || perm.coarseLocation === 'granted') {
-          const pos = await Geolocation.getCurrentPosition({
+        const perm = await Geolocation.requestPermissions({
+          permissions: ['location', 'coarseLocation'],
+        });
+        if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') {
+          get().showToast('位置权限被拒绝，可在手机系统设置中为 MapSnapPLUS 开启', 'error');
+          return false;
+        }
+        // 两阶段定位：高精度 GPS 6s → 失败自动降级室内网络粗定位 8s
+        let pos;
+        try {
+          pos = await Geolocation.getCurrentPosition({
             enableHighAccuracy: true,
-            timeout: 8000,
+            timeout: 6000,
           });
-          get().setGpsPosition({
-            lonWgs84: pos.coords.longitude,
-            latWgs84: pos.coords.latitude,
-            accuracyM: pos.coords.accuracy,
-            headingDeg: pos.coords.heading ?? undefined,
-            timestamp: pos.timestamp,
-            isCached: false,
+        } catch {
+          pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: false,
+            timeout: 8000,
+            maximumAge: 60000,
           });
         }
-        return;
+        const gps: GpsPosition = {
+          lonWgs84: pos.coords.longitude,
+          latWgs84: pos.coords.latitude,
+          accuracyM: pos.coords.accuracy,
+          headingDeg: pos.coords.heading ?? undefined,
+          timestamp: pos.timestamp,
+          isCached: false,
+        };
+        get().setGpsPosition(gps);
+        set({ isTrackingGps: true });
+        if (flyWhenDone) get().flyTo(gps.lonWgs84, gps.latWgs84, 15);
+        get().showToast('已获取并保存当前位置', 'success');
+        return true;
       }
 
       if (typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            get().setGpsPosition({
+        return await new Promise<boolean>((resolve) => {
+          const onOk = (pos: GeolocationPosition) => {
+            const gps: GpsPosition = {
               lonWgs84: pos.coords.longitude,
               latWgs84: pos.coords.latitude,
               accuracyM: pos.coords.accuracy,
               headingDeg: pos.coords.heading ?? undefined,
               timestamp: pos.timestamp,
               isCached: false,
-            });
-          },
-          () => {
-            // 用户未授权或定位关闭时静默忽略，保留 lastKnownLocation
-          },
-          { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
-        );
+            };
+            get().setGpsPosition(gps);
+            set({ isTrackingGps: true });
+            if (flyWhenDone) get().flyTo(gps.lonWgs84, gps.latWgs84, 15);
+            get().showToast('已获取并保存当前位置', 'success');
+            resolve(true);
+          };
+          navigator.geolocation.getCurrentPosition(
+            onOk,
+            () => {
+              navigator.geolocation.getCurrentPosition(
+                onOk,
+                () => {
+                  get().showToast('暂未能读取当前位置，请检查浏览器或系统定位开关', 'error');
+                  resolve(false);
+                },
+                { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+              );
+            },
+            { enableHighAccuracy: true, timeout: 6000 }
+          );
+        });
       }
+      return false;
     } catch {
-      // 静默忽略
+      get().showToast('定位暂不可用，请确认已开启手机位置服务与定位权限', 'error');
+      return false;
     }
+  },
+  requestLocationQuietly: async () => {
+    const { settings, gpsPosition } = get();
+    // 引导完成后若尚无保存位置且未拒绝弹窗，弹出友好的位置权限引导弹窗
+    if (!settings.lastKnownLocation && !gpsPosition && !settings.locationModalDismissed) {
+      set({ locationPromptOpen: true });
+      return;
+    }
+    if (settings.locationPermissionPrompted) return;
+    await get().requestAndFetchLocation(false);
   },
   clearSavedLocation: async () => {
     lastSavedLocAt = 0;
@@ -741,6 +856,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.pois.put(poi);
     set((s) => ({
       pois: [...s.pois, poi],
+      // 从临时搜索点集合中移除已收藏的那一条，避免重复两个点
+      searchedPois: s.searchedPois.filter((item) => item.id !== c.id),
       selectedPoiId: poi.id,
       previewCandidate: null,
       panelOpen: false,
@@ -1619,5 +1736,156 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedPoiId: s.selectedPoiId && delSet.has(s.selectedPoiId) ? null : s.selectedPoiId,
     }));
     get().showToast(`已清除 ${demoIds.length} 个演示点位`, 'info');
+  },
+
+  // ---------------- GitHub Release 自动检查更新 ----------------
+  checkAppUpdate: async (manual = false) => {
+    set({ checkingUpdate: true });
+    try {
+      const res = await checkLatestGithubRelease();
+      if (res.hasUpdate && res.release) {
+        if (!manual && get().settings.ignoredUpdateVersion === res.release.version) {
+          return;
+        }
+        set({ availableUpdate: res.release });
+      } else if (manual) {
+        if (res.error) {
+          get().showToast(res.error, 'error');
+        } else {
+          get().showToast('当前已是最新版本', 'success');
+        }
+      }
+    } finally {
+      set({ checkingUpdate: false });
+    }
+  },
+  dismissUpdate: async (ignoreVersion = false) => {
+    const cur = get().availableUpdate;
+    set({ availableUpdate: null });
+    if (ignoreVersion && cur) {
+      await get().updateSettings({ ignoredUpdateVersion: cur.version });
+      get().showToast(`已忽略 v${cur.version} 更新提醒`, 'info');
+    }
+  },
+
+  // ---------------- 自定义手绘地图 / 遥感影像 & 手动地理配准 ----------------
+  startGeorefOverlay: (draft, blob = null) =>
+    set({
+      georefDraft: draft,
+      georefDraftBlob: blob,
+      georefDragMode: 'image',
+      panelOpen: false,
+      drawerExpanded: 'collapsed',
+      selectedPoiId: null,
+      previewCandidate: null,
+    }),
+  updateGeorefDraft: (patch) =>
+    set((s) => ({
+      georefDraft: s.georefDraft ? { ...s.georefDraft, ...patch } : null,
+    })),
+  setGeorefDragMode: (mode) => set({ georefDragMode: mode }),
+  cancelGeorefOverlay: () =>
+    set({ georefDraft: null, georefDraftBlob: null }),
+  confirmGeorefOverlay: async () => {
+    const draft = get().georefDraft;
+    const blob = get().georefDraftBlob;
+    const settings = get().settings;
+    if (!draft) return;
+
+    const w = draft.imgWidth ?? 1024;
+    const h = draft.imgHeight ?? 1024;
+    const sidecarNames = buildSidecarFileNames(draft.fileName || `${draft.name}.png`);
+    const worldText = buildWorldFileText(
+      draft.centerWgs84,
+      draft.widthMeters,
+      draft.heightMeters,
+      draft.rotationDeg,
+      w,
+      h
+    );
+
+    if (blob && draft.blobKey) {
+      await putOverlayBlob(draft.blobKey, blob, settings);
+    }
+
+    const savedOverlay: CustomImageOverlay = {
+      ...draft,
+      visible: true,
+      worldFileName: sidecarNames.worldFileName,
+      worldFileText: worldText,
+    };
+    await db.customOverlays.put(savedOverlay);
+
+    const sidecarRes = await saveSidecarWorldFile(
+      sidecarNames.worldFileName,
+      worldText,
+      sidecarNames.prjFileName,
+      WGS84_PRJ_TEXT,
+      settings,
+      false
+    );
+
+    set((s) => ({
+      customOverlays: [
+        savedOverlay,
+        ...s.customOverlays.filter((o) => o.id !== savedOverlay.id),
+      ],
+      georefDraft: null,
+      georefDraftBlob: null,
+    }));
+    get().showToast(`已完成配准，并生成坐标文件：${sidecarRes.savedPath}`, 'success');
+  },
+  addDirectCustomOverlay: async (overlay, blob = null) => {
+    if (blob && overlay.blobKey) {
+      await putOverlayBlob(overlay.blobKey, blob, get().settings);
+    }
+    await db.customOverlays.put(overlay);
+    set((s) => ({
+      customOverlays: [overlay, ...s.customOverlays.filter((o) => o.id !== overlay.id)],
+    }));
+    get().showToast(`已叠加「${overlay.name}」`, 'success');
+  },
+  toggleCustomOverlay: async (id) => {
+    const target = get().customOverlays.find((o) => o.id === id);
+    if (!target) return;
+    const updated = { ...target, visible: !target.visible };
+    await db.customOverlays.put(updated);
+    set((s) => ({
+      customOverlays: s.customOverlays.map((o) => (o.id === id ? updated : o)),
+    }));
+  },
+  setCustomOverlayOpacity: async (id, opacity) => {
+    const target = get().customOverlays.find((o) => o.id === id);
+    if (!target) return;
+    const clamped = Math.max(0.05, Math.min(1, opacity));
+    const updated = { ...target, opacity: clamped };
+    await db.customOverlays.put(updated);
+    set((s) => ({
+      customOverlays: s.customOverlays.map((o) => (o.id === id ? updated : o)),
+    }));
+  },
+  reeditCustomOverlay: (id) => {
+    const target = get().customOverlays.find((o) => o.id === id);
+    if (!target) return;
+    set({
+      georefDraft: { ...target, visible: true },
+      georefDraftBlob: null,
+      georefDragMode: 'image',
+      panelOpen: false,
+      drawerExpanded: 'collapsed',
+    });
+    get().flyTo(target.centerWgs84.lon, target.centerWgs84.lat);
+  },
+  deleteCustomOverlay: async (id) => {
+    const target = get().customOverlays.find((o) => o.id === id);
+    if (!target) return;
+    if (target.blobKey) {
+      await deleteOverlayBlob(target.blobKey, get().settings);
+    }
+    await db.customOverlays.delete(id);
+    set((s) => ({
+      customOverlays: s.customOverlays.filter((o) => o.id !== id),
+    }));
+    get().showToast(`已移除叠加影像「${target.name}」`, 'info');
   },
 }));

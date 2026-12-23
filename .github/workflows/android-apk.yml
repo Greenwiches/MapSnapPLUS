@@ -3,7 +3,12 @@ name: Build Android Debug APK
 on:
   push:
     branches: [main, master]
+    tags:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -52,3 +57,27 @@ jobs:
           name: MapSnapPLUS-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Rename APK for Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "MapSnapPLUS-${GITHUB_REF_NAME}-ci-android.apk"
+
+      - name: Publish APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ASSET="MapSnapPLUS-${TAG}-ci-android.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; checking existing APK assets..."
+            HAS_APK=$(gh release view "$TAG" --json assets --jq '.assets | map(select(.name | endswith(".apk"))) | length')
+            if [ "$HAS_APK" = "0" ]; then
+              gh release upload "$TAG" "$ASSET" --clobber
+            else
+              echo "APK asset already present on Release $TAG; skipping CI overwrite to preserve signing key consistency."
+            fi
+          else
+            gh release create "$TAG" "$ASSET" --title "MapSnapPLUS $TAG" --generate-notes
+          fi

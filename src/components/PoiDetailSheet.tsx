@@ -21,6 +21,7 @@ import { formatCoord } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
 import { getPhotoBlob } from '../storage/blobAdapter';
 import { useAppStore } from '../store/useAppStore';
+import { DraggableSheet } from './DraggableSheet';
 import { activeMapControllerRef } from './MapCanvas';
 
 export function PoiDetailSheet() {
@@ -50,8 +51,13 @@ export function PoiDetailSheet() {
   const candidate = !poi ? previewCandidate : null;
 
   const [noteDraft, setNoteDraft] = useState('');
+  const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [photoUrls, setPhotoUrls] = useState<Array<{ ref: string; url: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSheetCollapsed(false);
+  }, [poi?.id, candidate?.id]);
 
   useEffect(() => {
     setNoteDraft(poi?.note ?? '');
@@ -163,49 +169,93 @@ export function PoiDetailSheet() {
   const aoi = activePoiEnrichment?.aoi;
 
   return (
-    <div className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[444px] max-h-[calc(100dvh-100px)] flex flex-col atlas-surface rounded-[28px] overflow-hidden safe-bottom">
-      <div className="px-5 pt-4 pb-3 border-b border-[#1c2420]/8 bg-[#f6f2e9] flex items-start justify-between gap-3 shrink-0">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            {poi ? (
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] ${
-                  poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
-                }`}
-              >
-                {poi.visited ? '已打卡' : `第 ${poi.orderIndex + 1} 站`}
-              </span>
-            ) : (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] bg-[#1e5641]">
-                搜索结果 · 未收藏
-              </span>
-            )}
-            <h3 className="text-[17px] font-bold font-editorial text-[#1c2420] truncate">
+    <DraggableSheet
+      collapsed={sheetCollapsed}
+      onCollapsedChange={setSheetCollapsed}
+      className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[444px] max-h-[calc(100dvh-100px)] flex flex-col safe-bottom"
+      peekContent={
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                poi ? (poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]') : 'bg-[#1e5641]'
+              }`}
+            />
+            <span className="text-sm font-bold font-editorial text-[#1c2420] truncate">
               {activeName}
-            </h3>
-            {activeRating && (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-instrument font-bold text-[#b88028] bg-[#b88028]/14 px-2 py-0.5 rounded-full">
-                <Star className="w-2.5 h-2.5 fill-[#b88028]" />
-                {activeRating}
-              </span>
-            )}
+            </span>
           </div>
-          <p className="text-[11.5px] text-[#5f6862] mt-1 flex items-center gap-1 truncate">
-            <MapPin className="w-3.5 h-3.5 shrink-0 text-[#b88028]" />
-            <span>{activeAddress}</span>
-          </p>
+          {poi ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openSingleRoutePreview({
+                  id: poi.id,
+                  name: poi.name,
+                  coord: { lon: poi.lonWgs84, lat: poi.latWgs84 },
+                });
+              }}
+              className="atlas-press shrink-0 px-3 py-1 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <Navigation className="w-3 h-3" />
+              到这去
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (candidate) void addPoiFromCandidate(candidate);
+              }}
+              className="atlas-press shrink-0 px-3 py-1 rounded-full bg-[#d95d39] text-[#f6f2e9] text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <Star className="w-3 h-3 fill-[#f6f2e9]" />
+              收藏
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={handleClose}
-          aria-label="关闭详情"
-          className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="p-4 space-y-3.5 flex-1 min-h-0 overflow-y-auto thin-scroll bg-[#f6f2e9] text-[#1c2420]">
+      }
+      header={
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              {poi && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide text-[#f6f2e9] ${
+                    poi.visited ? 'bg-[#2a7b5c]' : 'bg-[#d95d39]'
+                  }`}
+                >
+                  {poi.visited ? '已打卡' : `第 ${poi.orderIndex + 1} 站`}
+                </span>
+              )}
+              <h3 className="text-[17px] font-bold font-editorial text-[#1c2420] truncate">
+                {activeName}
+              </h3>
+              {activeRating && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-instrument font-bold text-[#b88028] bg-[#b88028]/14 px-2 py-0.5 rounded-full">
+                  <Star className="w-2.5 h-2.5 fill-[#b88028]" />
+                  {activeRating}
+                </span>
+              )}
+            </div>
+            <p className="text-[11.5px] text-[#5f6862] mt-1 flex items-center gap-1 truncate">
+              <MapPin className="w-3.5 h-3.5 shrink-0 text-[#b88028]" />
+              <span>{activeAddress}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="关闭详情"
+            className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      }
+    >
+      <div className="p-4 space-y-3.5 text-[#1c2420]">
         {/* 主操作栏 */}
         {poi ? (
           <div className="flex items-center gap-2">
@@ -320,14 +370,14 @@ export function PoiDetailSheet() {
 
         {/* AOI 区域边界提示与查看全貌 */}
         {aoi && (
-          <div className="rounded-2xl bg-[#1e5641]/10 border border-[#1e5641]/20 px-3.5 py-2 flex items-center justify-between gap-2">
-            <div className="text-[11px] text-[#1e5641] min-w-0 truncate">
-              已在地图高亮 <b>{aoi.name}</b> 区域边界（AOI）
+          <div className="rounded-2xl bg-[#ea6a24]/10 border border-[#ea6a24]/30 px-3.5 py-2 flex items-center justify-between gap-2">
+            <div className="text-[11px] text-[#a3420f] min-w-0 truncate">
+              已在地图高亮 <b>{aoi.name}</b> 范围轮廓
             </div>
             <button
               type="button"
               onClick={() => activeMapControllerRef.current?.fitToAoi(aoi)}
-              className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[10.5px] font-semibold"
+              className="atlas-press shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ea6a24] text-[#f6f2e9] text-[10.5px] font-semibold"
             >
               <Maximize2 className="w-3 h-3" />
               查看全貌
@@ -512,6 +562,6 @@ export function PoiDetailSheet() {
           </>
         )}
       </div>
-    </div>
+    </DraggableSheet>
   );
 }

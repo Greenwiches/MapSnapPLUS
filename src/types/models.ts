@@ -197,6 +197,40 @@ export interface AppSettings {
   lastKnownLocation?: GpsPosition;
   /** 是否已向用户发起过位置权限授权请求 */
   locationPermissionPrompted?: boolean;
+  /** 用户主动关闭了位置权限引导弹窗 */
+  locationModalDismissed?: boolean;
+  /** 用户选择忽略的更新版本号（如 '4.1.0'） */
+  ignoredUpdateVersion?: string;
+}
+
+/** 用户自定义导入的手绘地图 / 遥感影像 / COG GeoTIFF 叠加层 */
+export type CustomOverlayKind = 'local_image' | 'remote_image' | 'cog_geotiff' | 'local_geotiff';
+
+export interface CustomImageOverlay {
+  id: string;
+  name: string;
+  kind: CustomOverlayKind;
+  /** 网络 URL（远程图片 / COG GeoTIFF） */
+  sourceUrl?: string;
+  /** 本地存储在 overlayBlobs / Filesystem overlays 目录中的键 */
+  blobKey?: string;
+  /** 原始文件名（用于生成同名 .pgw/.jgw/.tfw/.prj） */
+  fileName?: string;
+  imgWidth?: number;
+  imgHeight?: number;
+  /** 配准后的空间变换参数（中心 WGS-84 + 投影宽高(米) + 顺时针旋转角度） */
+  centerWgs84: CoordinateWgs84;
+  widthMeters: number;
+  heightMeters: number;
+  rotationDeg: number;
+  /** 标准 6 参数 World File 内容与导出文件名 */
+  worldFileName?: string;
+  worldFileText?: string;
+  /** 若源 COG 自带地理参考边界 */
+  geotiffBboxWgs84?: BBoxWgs84;
+  visible: boolean;
+  opacity: number;
+  createdAt: number;
 }
 
 /** 高德 POI 搜索候选项（已转 WGS-84） */

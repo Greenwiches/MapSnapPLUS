@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Eye, FolderOpen, HelpCircle, KeyRound, Loader2, LocateFixed, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Eye, FolderOpen, HelpCircle, KeyRound, Loader2, LocateFixed, RefreshCw, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { APP_VERSION, GITHUB_RELEASES_URL } from '../config/version';
 import { formatBytes } from '../geo/tileMath';
 import { testAmapKey } from '../services/amap';
 import { testTiandituToken } from '../services/wmts';
@@ -19,6 +20,8 @@ export default function SettingsPanel() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const activateTiandituDefault = useAppStore((s) => s.activateTiandituDefault);
   const clearSavedLocation = useAppStore((s) => s.clearSavedLocation);
+  const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
+  const checkingUpdate = useAppStore((s) => s.checkingUpdate);
   const loadDemoTripData = useAppStore((s) => s.loadDemoTripData);
   const clearDemoPois = useAppStore((s) => s.clearDemoPois);
   const openConfirm = useAppStore((s) => s.openConfirm);
@@ -176,15 +179,18 @@ export default function SettingsPanel() {
 
         <div className="space-y-1">
           <label className="text-[11px] font-medium text-[#5f6862]">
-            天地图 Token（控制台应用类型需选「浏览器端」，填入后自动启用中文影像与注记）
+            天地图 Token（<b className="text-[#b43c2a]">重要：控制台应用类型必须选「浏览器端」</b>，否则无法加载地图）
           </label>
           <input
             type="password"
             value={tdtToken}
             onChange={(e) => setTdtToken(e.target.value)}
-            placeholder="粘贴国家地理信息公共服务平台「浏览器端」Token"
+            placeholder="粘贴天地图「浏览器端」Token"
             className="w-full text-xs font-instrument text-[#1c2420] placeholder:text-[#8c928c] bg-[#eae3d2]/60 border border-[#1c2420]/10 rounded-2xl px-3.5 py-2.5 outline-none focus:border-[#1e5641]"
           />
+          <p className="text-[10px] text-[#6d460d] bg-[#b88028]/12 rounded-xl px-2.5 py-1.5 leading-relaxed">
+            常见避坑：若填入 Token 后地图空白，请检查天地图开放平台 → 我的应用 → 类型是否误选为「服务端」，改为「浏览器端」即可。
+          </p>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -377,6 +383,37 @@ export default function SettingsPanel() {
             </div>
           </div>
         )}
+      </section>
+
+      {/* 版本与 GitHub 自动更新 */}
+      <section className="space-y-2 rounded-2xl bg-[#eae3d2]/75 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold text-[#1c2420]">
+              版本与更新 · <span className="font-instrument">v{APP_VERSION}</span>
+            </div>
+            <p className="text-[10.5px] text-[#5f6862] mt-0.5">
+              从 GitHub Release 下载新版覆盖安装，全部本地数据与离线地图均保留
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={() => void checkAppUpdate(true)}
+            className="atlas-press shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1e5641] text-[#f6f2e9] text-[11px] font-semibold disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+            检查更新
+          </button>
+        </div>
+        <a
+          href={GITHUB_RELEASES_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block text-[10.5px] font-instrument text-[#1e5641] hover:underline"
+        >
+          查看 GitHub Releases 发布页 →
+        </a>
       </section>
 
       {/* 体验与引导 */}

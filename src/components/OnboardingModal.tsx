@@ -88,7 +88,7 @@ export function OnboardingModal() {
               <div className="space-y-2.5">
                 <div>
                   <label className="text-[11px] font-medium text-[#5f6862]">
-                    天地图 Token（解锁中文影像/矢量注记）
+                    天地图 Token（<b className="text-[#b43c2a]">类型必选「浏览器端」</b>）
                   </label>
                   <input
                     type="text"

@@ -1,7 +1,13 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../geo/crs';
 import { haversineDistanceM } from '../geo/distance';
-import { extractPoiSubjectName, simplifyGateLabel } from '../geo/poiMatch';
+import {
+  computeConvexHullBufferWgs84,
+  extractPoiSubjectName,
+  isAoiNameMatchingTarget,
+  isValidGateName,
+  simplifyGateLabel,
+} from '../geo/poiMatch';
 import { db } from '../storage/db';
 import type {
   AppSettings,
@@ -13,7 +19,6 @@ import type {
 
 const AMAP_BASE = 'https://restapi.amap.com';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const GATE_KEYWORD_RE = /(门|入口|出口|通道|校门|岗亭|正门|大门|出入口)/;
 
 interface AmapDetailChild {
   id?: string;
@@ -31,14 +36,13 @@ interface AmapDetailPoi {
   children?: AmapDetailChild[];
   address?: string | string[];
   location?: string;
-  /** 某些高德企业账号/接口可能带多边形字符串 */
   shape?: string;
 }
 
 async function fetchJsonSmart<T>(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 8000
+  timeoutMs = 5500
 ): Promise<T | null> {
   try {
     if (Capacitor.isNativePlatform()) {
@@ -89,28 +93,64 @@ function parseAmapLocationToWgs(loc: string | string[] | undefined): CoordinateW
   return gcj02ToWgs84(gLon, gLat);
 }
 
-function parseAmapShapeToAoi(shape: string | undefined, name: string): PoiAoiGeometry | undefined {
-  if (!shape || !shape.includes(';')) return undefined;
-  const ring: [number, number][] = [];
-  for (const pair of shape.split(';')) {
-    const [loStr, laStr] = pair.split(',');
-    const lo = Number(loStr);
-    const la = Number(laStr);
-    if (!Number.isFinite(lo) || !Number.isFinite(la)) continue;
-    const wgs = gcj02ToWgs84(lo, la);
-    ring.push([wgs.lon, wgs.lat]);
+function parseAmapPolylineMultiPolygon(
+  polyline: string | undefined,
+  name: string
+): PoiAoiGeometry | undefined {
+  if (!polyline || !polyline.includes(',')) return undefined;
+  const polygons: [number, number][][][] = [];
+  for (const part of polyline.split('|')) {
+    const ring: [number, number][] = [];
+    for (const pair of part.split(';')) {
+      const [loStr, laStr] = pair.split(',');
+      const lo = Number(loStr);
+      const la = Number(laStr);
+      if (!Number.isFinite(lo) || !Number.isFinite(la)) continue;
+      const wgs = gcj02ToWgs84(lo, la);
+      ring.push([wgs.lon, wgs.lat]);
+    }
+    if (ring.length >= 3) {
+      const first = ring[0];
+      const last = ring[ring.length - 1];
+      if (first[0] !== last[0] || first[1] !== last[1]) {
+        ring.push([first[0], first[1]]);
+      }
+      polygons.push([ring]);
+    }
   }
-  if (ring.length < 3) return undefined;
-  const first = ring[0];
-  const last = ring[ring.length - 1];
-  if (first[0] !== last[0] || first[1] !== last[1]) {
-    ring.push([first[0], first[1]]);
+  if (polygons.length === 0) return undefined;
+  return { name, polygonsWgs84: polygons, source: 'amap' };
+}
+
+/** 国内免梯子：高德行政区边界（适用于镇街/区县/岛屿等官方行政名称，严格校验名称匹配） */
+async function fetchAoiFromAmapDistrict(
+  targetName: string,
+  subjectName: string,
+  targetCoord: CoordinateWgs84,
+  apiKey: string
+): Promise<PoiAoiGeometry | undefined> {
+  if (!apiKey || subjectName.length < 2) return undefined;
+  const params = new URLSearchParams({
+    key: apiKey,
+    keywords: subjectName,
+    subdistrict: '0',
+    extensions: 'all',
+  });
+  const data = await fetchJsonSmart<{
+    status?: string;
+    districts?: Array<{ name?: string; center?: string; polyline?: string }>;
+  }>(`${AMAP_BASE}/v3/config/district?${params.toString()}`, undefined, 5000);
+  if (data?.status !== '1' || !data.districts?.length) return undefined;
+
+  for (const d of data.districts) {
+    if (!d.name || !d.polyline) continue;
+    if (!isAoiNameMatchingTarget(d.name, targetName, subjectName)) continue;
+    const center = parseAmapLocationToWgs(d.center);
+    if (center && haversineDistanceM(center, targetCoord) > 25000) continue;
+    const aoi = parseAmapPolylineMultiPolygon(d.polyline, d.name);
+    if (aoi) return aoi;
   }
-  return {
-    name,
-    polygonsWgs84: [[ring]],
-    source: 'amap',
-  };
+  return undefined;
 }
 
 function dedupeAndSortGates(
@@ -120,10 +160,11 @@ function dedupeAndSortGates(
 ): PoiRelatedGate[] {
   const unique: PoiRelatedGate[] = [];
   for (const g of rawGates) {
-    // 排除自身点
     if (haversineDistanceM(center, { lon: g.lonWgs84, lat: g.latWgs84 }) < 12) continue;
     const dup = unique.some(
-      (u) => haversineDistanceM({ lon: u.lonWgs84, lat: u.latWgs84 }, { lon: g.lonWgs84, lat: g.latWgs84 }) < 25
+      (u) =>
+        haversineDistanceM({ lon: u.lonWgs84, lat: u.latWgs84 }, { lon: g.lonWgs84, lat: g.latWgs84 }) <
+        25
     );
     if (dup) continue;
     unique.push({
@@ -146,12 +187,7 @@ function dedupeAndSortGates(
 interface NominatimItem {
   display_name?: string;
   name?: string;
-  lat?: string;
-  lon?: string;
-  geojson?: {
-    type?: string;
-    coordinates?: unknown;
-  };
+  geojson?: { type?: string; coordinates?: unknown };
 }
 
 function computePolygonsCenter(polygons: [number, number][][][]): CoordinateWgs84 | null {
@@ -208,6 +244,7 @@ function pointInPolygons(pt: CoordinateWgs84, polygons: [number, number][][][]):
 }
 
 async function fetchAoiFromNominatim(
+  targetName: string,
   subjectName: string,
   targetCoord: CoordinateWgs84
 ): Promise<PoiAoiGeometry | undefined> {
@@ -219,31 +256,33 @@ async function fetchAoiFromNominatim(
     limit: '6',
     countrycodes: 'cn',
   });
-  const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
   const items = await fetchJsonSmart<NominatimItem[]>(
-    url,
+    `https://nominatim.openstreetmap.org/search?${params.toString()}`,
     Capacitor.isNativePlatform()
-      ? { 'User-Agent': 'MapSnapPLUS/3.0 (GIS Research App)' }
+      ? { 'User-Agent': 'MapSnapPLUS/4.0 (GIS Research App)' }
       : undefined,
-    8000
+    4500
   );
   if (!Array.isArray(items) || items.length === 0) return undefined;
 
   let best: { aoi: PoiAoiGeometry; score: number } | null = null;
   for (const item of items) {
+    const aoiName = item.name || item.display_name?.split(',')[0] || '';
+    // 严格名称校验：绝不把“二沙岛”错配给“星海音乐厅”
+    if (!isAoiNameMatchingTarget(aoiName, targetName, subjectName)) continue;
+
     const polys = normalizeGeoJsonToMultiPolygon(item.geojson);
     if (!polys || polys.length === 0) continue;
     const center = computePolygonsCenter(polys);
     if (!center) continue;
     const dist = haversineDistanceM(targetCoord, center);
     const contains = pointInPolygons(targetCoord, polys);
-    // 若点在多边形内或中心距 ≤ 3500m 视为有效候选（精准匹配如广州大学大学城校区）
     if (!contains && dist > 3500) continue;
     const score = contains ? dist - 10000 : dist;
     if (!best || score < best.score) {
       best = {
         aoi: {
-          name: item.name || item.display_name?.split(',')[0] || subjectName,
+          name: aoiName || subjectName,
           polygonsWgs84: polys,
           source: 'osm_nominatim',
         },
@@ -255,37 +294,36 @@ async function fetchAoiFromNominatim(
 }
 
 async function fetchAoiFromOverpass(
+  targetName: string,
   subjectName: string,
   targetCoord: CoordinateWgs84
 ): Promise<PoiAoiGeometry | undefined> {
   if (!subjectName || subjectName.length < 2) return undefined;
   const escaped = subjectName.replace(/["\\]/g, '');
-  const query = `[out:json][timeout:6];(way["name"~"${escaped}"](around:900,${targetCoord.lat.toFixed(
-    5
-  )},${targetCoord.lon.toFixed(5)});relation["name"~"${escaped}"](around:900,${targetCoord.lat.toFixed(
+  const query = `[out:json][timeout:4];(way["name"~"${escaped}"](around:900,${targetCoord.lat.toFixed(
     5
   )},${targetCoord.lon.toFixed(5)}););out geom;`;
-  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
   const data = await fetchJsonSmart<{
     elements?: Array<{
       type?: string;
       tags?: { name?: string };
       geometry?: Array<{ lat: number; lon: number }>;
     }>;
-  }>(url, undefined, 7000);
+  }>(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`, undefined, 4500);
   if (!data?.elements?.length) return undefined;
 
   for (const el of data.elements) {
+    const nm = el.tags?.name ?? '';
+    if (!isAoiNameMatchingTarget(nm, targetName, subjectName)) continue;
     if (el.type === 'way' && el.geometry && el.geometry.length >= 4) {
       const first = el.geometry[0];
       const last = el.geometry[el.geometry.length - 1];
       const isClosed =
         Math.abs(first.lat - last.lat) < 1e-5 && Math.abs(first.lon - last.lon) < 1e-5;
       if (!isClosed) continue;
-      const ring: [number, number][] = el.geometry.map((p) => [p.lon, p.lat]);
       return {
-        name: el.tags?.name || subjectName,
-        polygonsWgs84: [[ring]],
+        name: nm || subjectName,
+        polygonsWgs84: [[el.geometry.map((p) => [p.lon, p.lat])]],
         source: 'osm_overpass',
       };
     }
@@ -294,7 +332,9 @@ async function fetchAoiFromOverpass(
 }
 
 /**
- * 为指定 POI 检索关联的其他门/出入口以及主体 AOI 边界（结果永久缓存于 Dexie）。
+ * 为指定 POI 检索：
+ * 1) 严格校验的真实“其他门/出入口”（绝不混入医院门诊/门前停车场/邻近建筑）；
+ * 2) 主体 AOI 范围（高德 shape → 高德行政区 → OSM Nominatim/Overpass → 国内免梯子高德父子凸包兜底）。
  */
 export async function fetchPoiEnrichment(
   target: {
@@ -308,9 +348,10 @@ export async function fetchPoiEnrichment(
   isOnline = true
 ): Promise<PoiEnrichmentData> {
   const initialSubject = extractPoiSubjectName(target.name);
-  const cacheKey =
+  const cacheKey = `v4_${
     target.amapId ||
-    `${initialSubject}_${target.lonWgs84.toFixed(3)}_${target.latWgs84.toFixed(3)}`;
+    `${initialSubject}_${target.lonWgs84.toFixed(3)}_${target.latWgs84.toFixed(3)}`
+  }`;
 
   const cached = await db.poiEnrichments.get(cacheKey);
   const offlineMode = settings.networkMode === 'offline' || !isOnline;
@@ -336,29 +377,30 @@ export async function fetchPoiEnrichment(
     latWgs84: number;
     address?: string;
   }> = [];
+  const allOfficialChildCoords: CoordinateWgs84[] = [];
   const center: CoordinateWgs84 = { lon: target.lonWgs84, lat: target.latWgs84 };
   const apiKey = settings.amapWebKey.trim();
 
-  // 1) 若有高德 Key，优先通过 detail -> parent -> children 获取精准同园区其他门
+  // 1) 高德 detail -> parent -> children（官方父子关系精准度最高）
   if (apiKey && target.amapId) {
     const detail = await fetchAmapDetail(target.amapId, apiKey);
     if (detail) {
-      amapAoi = parseAmapShapeToAoi(detail.shape, subjectName);
+      amapAoi = parseAmapPolylineMultiPolygon(detail.shape, subjectName);
       const rawParent = Array.isArray(detail.parent) ? detail.parent[0] : detail.parent;
       if (rawParent && typeof rawParent === 'string' && rawParent.trim()) {
         parentPoiId = rawParent.trim();
       }
 
-      const collectFromChildren = (children: AmapDetailChild[] | undefined) => {
+      const collectOfficialChildren = (children: AmapDetailChild[] | undefined) => {
         for (const ch of children ?? []) {
-          const chName = ch.name || ch.sname || '';
-          const isGate =
-            GATE_KEYWORD_RE.test(chName) ||
-            (ch.subtype ?? '').toLowerCase().includes('gate') ||
-            (ch.subtype ?? '').includes('门');
-          if (!isGate) continue;
+          const chName = (ch.name || ch.sname || '').trim();
           const loc = parseAmapLocationToWgs(ch.location);
           if (!loc) continue;
+          // 保存官方子点用于国内免梯子时的凸包 AOI 兜底
+          if (haversineDistanceM(center, loc) <= 2500) {
+            allOfficialChildCoords.push(loc);
+          }
+          if (!isValidGateName(chName, subjectName, true)) continue;
           const addr = Array.isArray(ch.address) ? ch.address.join('') : ch.address;
           rawGates.push({
             id: ch.id || `gate_${rawGates.length}`,
@@ -370,7 +412,7 @@ export async function fetchPoiEnrichment(
         }
       };
 
-      collectFromChildren(detail.children);
+      collectOfficialChildren(detail.children);
 
       if (parentPoiId) {
         const parentDetail = await fetchAmapDetail(parentPoiId, apiKey);
@@ -380,23 +422,24 @@ export async function fetchPoiEnrichment(
             if (pSub.length >= 2) subjectName = pSub;
           }
           if (!amapAoi) {
-            amapAoi = parseAmapShapeToAoi(parentDetail.shape, subjectName);
+            amapAoi = parseAmapPolylineMultiPolygon(parentDetail.shape, subjectName);
           }
-          collectFromChildren(parentDetail.children);
+          collectOfficialChildren(parentDetail.children);
         }
       }
     }
   }
 
-  // 2) 若门数量 < 2 且有高德 Key，补充周边检索 `${subjectName} 门`
+  // 2) 若官方子点门数 < 2 且有高德 Key，限定高德官方通行设施分类(990000|991000|991400|991401)补查
   if (apiKey && rawGates.length < 2 && subjectName.length >= 2) {
     const gcj = wgs84ToGcj02(target.lonWgs84, target.latWgs84);
     const params = new URLSearchParams({
       key: apiKey,
       location: `${gcj.lon.toFixed(6)},${gcj.lat.toFixed(6)}`,
-      keywords: `${subjectName} 门`,
-      radius: '2200',
-      offset: '20',
+      keywords: subjectName,
+      types: '990000|991000|991400|991401',
+      radius: '2000',
+      offset: '25',
       page: '1',
       extensions: 'base',
     });
@@ -410,11 +453,10 @@ export async function fetchPoiEnrichment(
       }>;
     }>(`${AMAP_BASE}/v3/place/around?${params.toString()}`);
 
-    const prefix = subjectName.slice(0, Math.min(4, subjectName.length));
     for (const item of aroundData?.pois ?? []) {
-      const nm = item.name ?? '';
-      if (!GATE_KEYWORD_RE.test(nm)) continue;
-      if (!nm.includes(subjectName) && !nm.includes(prefix)) continue;
+      const nm = (item.name ?? '').trim();
+      // 非官方子点：必须通过黑名单 + 白名单 + 完整主体名前缀匹配！
+      if (!isValidGateName(nm, subjectName, false)) continue;
       const loc = parseAmapLocationToWgs(item.location);
       if (!loc) continue;
       const addr = Array.isArray(item.address) ? item.address.join('') : item.address;
@@ -430,12 +472,48 @@ export async function fetchPoiEnrichment(
 
   const gates = dedupeAndSortGates(rawGates, center, subjectName);
 
-  // 3) 若高德未提供 AOI，查询 OSM Nominatim（带 Overpass 回退）
+  // 3) 多级 AOI 获取（严格校验名称匹配）
   let aoi = amapAoi;
+  if (!aoi && apiKey) {
+    aoi = await fetchAoiFromAmapDistrict(target.name, subjectName, center, apiKey);
+  }
   if (!aoi && subjectName.length >= 2) {
-    aoi = await fetchAoiFromNominatim(subjectName, center);
+    aoi = await fetchAoiFromNominatim(target.name, subjectName, center);
     if (!aoi) {
-      aoi = await fetchAoiFromOverpass(subjectName, center);
+      aoi = await fetchAoiFromOverpass(target.name, subjectName, center);
+    }
+  }
+  // 4) 国内免梯子兜底：用高德官方父子设施点（>= 3 个且跨度合理）生成园区外扩凸包范围
+  if (!aoi) {
+    const hullInput: CoordinateWgs84[] = [
+      center,
+      ...allOfficialChildCoords,
+      ...gates.map((g) => ({ lon: g.lonWgs84, lat: g.latWgs84 })),
+    ];
+    const uniqueHullPts: CoordinateWgs84[] = [];
+    for (const pt of hullInput) {
+      if (!uniqueHullPts.some((u) => haversineDistanceM(u, pt) < 20)) {
+        uniqueHullPts.push(pt);
+      }
+    }
+    if (uniqueHullPts.length >= 3) {
+      let maxSpan = 0;
+      for (const a of uniqueHullPts) {
+        for (const b of uniqueHullPts) {
+          const d = haversineDistanceM(a, b);
+          if (d > maxSpan) maxSpan = d;
+        }
+      }
+      if (maxSpan >= 80 && maxSpan <= 3500) {
+        const ring = computeConvexHullBufferWgs84(uniqueHullPts, 35);
+        if (ring) {
+          aoi = {
+            name: subjectName,
+            polygonsWgs84: [[ring]],
+            source: 'amap',
+          };
+        }
+      }
     }
   }
 
@@ -448,7 +526,6 @@ export async function fetchPoiEnrichment(
     updatedAt: Date.now(),
   };
 
-  // 若至少命中门或 AOI，写入本地缓存（避免反复联网；空结果短期也缓存防止重复请求）
   await db.poiEnrichments.put(result);
   return result;
 }

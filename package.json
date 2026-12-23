@@ -1,7 +1,7 @@
 {
   "name": "mapsnap-plus",
   "private": true,
-  "version": "1.0.0",
+  "version": "4.0.0",
   "type": "module",
   "description": "离线/在线双模出行地图应用（OpenLayers + Capacitor Android）",
   "scripts": {

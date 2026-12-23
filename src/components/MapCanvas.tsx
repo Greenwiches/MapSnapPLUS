@@ -16,7 +16,13 @@ export function MapCanvas() {
   const pois = useAppStore((s) => s.pois);
   const activeTripId = useAppStore((s) => s.activeTripId);
   const selectedPoiId = useAppStore((s) => s.selectedPoiId);
+  const searchedPois = useAppStore((s) => s.searchedPois);
+  const pinnedAois = useAppStore((s) => s.pinnedAois);
   const activePoiEnrichment = useAppStore((s) => s.activePoiEnrichment);
+  const customOverlays = useAppStore((s) => s.customOverlays);
+  const georefDraft = useAppStore((s) => s.georefDraft);
+  const georefDraftBlob = useAppStore((s) => s.georefDraftBlob);
+  const georefDragMode = useAppStore((s) => s.georefDragMode);
   const pickRoutePointMode = useAppStore((s) => s.pickRoutePointMode);
   const cachedRoutes = useAppStore((s) => s.cachedRoutes);
   const routeMode = useAppStore((s) => s.routeMode);
@@ -29,10 +35,12 @@ export function MapCanvas() {
   const mapCommand = useAppStore((s) => s.mapCommand);
 
   const setSelectedPoiId = useAppStore((s) => s.setSelectedPoiId);
+  const openSearchedPoi = useAppStore((s) => s.openSearchedPoi);
   const selectRelatedGate = useAppStore((s) => s.selectRelatedGate);
   const selectSingleRouteOption = useAppStore((s) => s.selectSingleRouteOption);
   const openTripRouteInspector = useAppStore((s) => s.openTripRouteInspector);
   const handleMapPickedRoutePoint = useAppStore((s) => s.handleMapPickedRoutePoint);
+  const updateGeorefDraft = useAppStore((s) => s.updateGeorefDraft);
   const setPendingPin = useAppStore((s) => s.setPendingPin);
   const setPendingBbox = useAppStore((s) => s.setPendingBbox);
   const setDrawBoxMode = useAppStore((s) => s.setDrawBoxMode);
@@ -44,20 +52,17 @@ export function MapCanvas() {
     if (!containerRef.current) return;
     const controller = new MapController(containerRef.current, settings, {
       onSelectPoi: (id) => setSelectedPoiId(id),
-      onSelectPreviewPoi: () => {
-        // 预览点详情卡在有 previewCandidate 时已展开，此处仅确保面板收起
-        useAppStore.setState({ panelOpen: false, drawerExpanded: 'collapsed' });
-      },
+      onSelectSearchedPoi: (sid) => openSearchedPoi(sid),
       onSelectGate: (gate) => selectRelatedGate(gate),
       onSelectRouteOption: (optionId, scope) => {
         if (scope === 'preview') {
           if (optionId) selectSingleRouteOption(optionId);
         } else {
-          // 点击地图上任意行程路线或标签 → 立即展开具体路线详情卡并切换对应方案
           void openTripRouteInspector(optionId);
         }
       },
       onPickRoutePoint: (coord) => void handleMapPickedRoutePoint(coord),
+      onDragGeorefCenter: (center) => updateGeorefDraft({ centerWgs84: center }),
       onLongPressMap: (coord) =>
         setPendingPin({ lonWgs84: coord.lon, latWgs84: coord.lat }),
       onBoxDrawn: (bbox) => {
@@ -174,8 +179,21 @@ export function MapCanvas() {
   ]);
 
   useEffect(() => {
-    controllerRef.current?.syncEnrichment(activePoiEnrichment);
-  }, [activePoiEnrichment, activeBaseDatum]);
+    controllerRef.current?.syncSearchedPois(searchedPois);
+  }, [searchedPois, activeBaseDatum]);
+
+  useEffect(() => {
+    controllerRef.current?.syncEnrichmentAndAois(pinnedAois, activePoiEnrichment);
+  }, [pinnedAois, activePoiEnrichment, activeBaseDatum]);
+
+  useEffect(() => {
+    controllerRef.current?.syncCustomOverlays(
+      customOverlays,
+      georefDraft,
+      georefDraftBlob,
+      georefDragMode
+    );
+  }, [customOverlays, georefDraft, georefDraftBlob, georefDragMode, activeBaseDatum]);
 
   useEffect(() => {
     controllerRef.current?.setPickRoutePointActive(Boolean(pickRoutePointMode));

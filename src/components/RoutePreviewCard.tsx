@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Bike,
@@ -19,6 +19,7 @@ import { formatDistance, formatDuration } from '../geo/distance';
 import { searchAmapPoi } from '../services/amap';
 import { getActiveTripPoisSorted, useAppStore } from '../store/useAppStore';
 import type { RouteEndpoint, RouteMode, SearchPoiCandidate } from '../types/models';
+import { DraggableSheet } from './DraggableSheet';
 
 const MODES: Array<{ value: RouteMode; label: string; Icon: typeof Footprints }> = [
   { value: 'driving', label: '驾车', Icon: Car },
@@ -51,6 +52,11 @@ export function RoutePreviewCard() {
   const [searchResults, setSearchResults] = useState<SearchPoiCandidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [showSteps, setShowSteps] = useState(true);
+  const [sheetCollapsed, setSheetCollapsed] = useState(false);
+
+  useEffect(() => {
+    setSheetCollapsed(false);
+  }, [preview?.destPoiId, preview?.sourceKind]);
 
   const tripPois = useMemo(
     () => getActiveTripPoisSorted(pois, activeTripId),
@@ -108,27 +114,63 @@ export function RoutePreviewCard() {
   };
 
   return (
-    <div className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[464px] max-h-[calc(100dvh-96px)] flex flex-col atlas-surface rounded-[28px] overflow-hidden safe-bottom">
-      <div className="px-5 pt-3.5 pb-2.5 border-b border-[#1c2420]/8 flex items-center justify-between gap-2 shrink-0 bg-[#f6f2e9]">
-        <div className="min-w-0">
-          <p className="text-[10px] font-medium text-[#b88028]">
-            {isTripView ? '行程路线详情 · 点击地图或下方卡片切换方案' : '路线规划 · 可修改起点和终点'}
-          </p>
-          <h3 className="text-[15.5px] font-bold font-editorial text-[#1c2420] truncate">
-            {isTripView ? preview.destName : `前往 ${preview.destination.name}`}
-          </h3>
+    <DraggableSheet
+      collapsed={sheetCollapsed}
+      onCollapsedChange={setSheetCollapsed}
+      className="fixed z-40 bottom-3.5 left-3.5 right-3.5 md:left-1/2 md:-translate-x-1/2 md:w-[464px] max-h-[calc(100dvh-96px)] flex flex-col safe-bottom"
+      peekContent={
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <div className="text-xs font-bold font-instrument text-[#1c2420] truncate">
+              {selectedOpt
+                ? `${formatDuration(selectedOpt.durationS)} · ${formatDistance(selectedOpt.distanceM)}`
+                : isTripView
+                ? preview.destName
+                : `前往 ${preview.destination.name}`}
+            </div>
+            {(selectedOpt?.viaSummary || selectedOpt?.transitSummary) && (
+              <div className="text-[10px] text-[#5f6862] truncate">
+                {selectedOpt.viaSummary || selectedOpt.transitSummary}
+              </div>
+            )}
+          </div>
+          {selectedOpt && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleStartNavigation();
+              }}
+              className="atlas-press shrink-0 px-3 py-1.5 rounded-full bg-[#d95d39] text-[#f6f2e9] text-[11px] font-bold inline-flex items-center gap-1"
+            >
+              <Navigation className="w-3 h-3" />
+              出发
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={closeSingleRoutePreview}
-          aria-label="关闭路线详情"
-          className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto thin-scroll bg-[#f6f2e9]">
+      }
+      header={
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-medium text-[#b88028]">
+              {isTripView ? '行程路线详情 · 点击地图或下方卡片切换方案' : '路线规划 · 可修改起点和终点'}
+            </p>
+            <h3 className="text-[15.5px] font-bold font-editorial text-[#1c2420] truncate">
+              {isTripView ? preview.destName : `前往 ${preview.destination.name}`}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={closeSingleRoutePreview}
+            aria-label="关闭路线详情"
+            className="atlas-press w-8 h-8 rounded-full bg-[#eae3d2] hover:bg-[#e0d7c3] text-[#1c2420] flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      }
+    >
+      <div className="p-4 space-y-3">
         {/* 起终点编辑栏 */}
         {!isTripView && (
           <div className="rounded-2xl bg-[#eae3d2]/85 p-2 flex items-center gap-2">
@@ -485,6 +527,6 @@ export function RoutePreviewCard() {
           </>
         )}
       </div>
-    </div>
+    </DraggableSheet>
   );
 }

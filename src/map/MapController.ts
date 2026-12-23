@@ -10,25 +10,29 @@ import Polygon from 'ol/geom/Polygon';
 import { fromExtent as polygonFromExtent } from 'ol/geom/Polygon';
 import type ImageTile from 'ol/ImageTile';
 import DragBox from 'ol/interaction/DragBox';
+import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
+import ImageCanvasSource from 'ol/source/ImageCanvas';
 import VectorSource from 'ol/source/Vector';
 import XYZ from 'ol/source/XYZ';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 import { inverseFromLayerDatum, transformForLayerDatum } from '../geo/crs';
 import { formatDistance, haversineDistanceM } from '../geo/distance';
+import { computeOverlayCornersWgs84 } from '../geo/georef';
 import { computePoiRenderMode } from '../geo/lod';
 import { findAncestorTileCrop } from '../geo/overzoom';
 import { pickDistinctLabelCoord } from '../geo/routeLabelPosition';
 import { buildTileUrl, fetchTileBinary } from '../services/wmts';
-import { getTileBlob, putTileBlob } from '../storage/blobAdapter';
+import { getOverlayBlob, getTileBlob, putTileBlob } from '../storage/blobAdapter';
 import { Capacitor } from '@capacitor/core';
 import type {
   AppSettings,
   BBoxWgs84,
   CachedRoute,
   CoordinateWgs84,
+  CustomImageOverlay,
   DatumType,
   GpsPosition,
   LayerConfig,
@@ -126,10 +130,11 @@ export interface RouteOptionRenderItem {
 
 export interface MapCallbacks {
   onSelectPoi: (poiId: string | null) => void;
-  onSelectPreviewPoi: () => void;
+  onSelectSearchedPoi: (searchedId: string) => void;
   onSelectGate: (gate: PoiRelatedGate) => void;
   onSelectRouteOption: (optionId: string | undefined, scope: 'preview' | 'trip') => void;
   onPickRoutePoint: (coordWgs84: CoordinateWgs84) => void;
+  onDragGeorefCenter: (centerWgs84: CoordinateWgs84) => void;
   onLongPressMap: (coordWgs84: CoordinateWgs84) => void;
   onBoxDrawn: (bboxWgs84: BBoxWgs84) => void;
   onViewChange: (centerWgs84: CoordinateWgs84, zoom: number, rotationRad: number) => void;
@@ -149,6 +154,15 @@ export class MapController {
   readonly map: Map;
   private tileLayersMap = new globalThis.Map<string, TileLayer<XYZ>>();
   private tileSourceSigMap = new globalThis.Map<string, string>();
+  private overlayLayerMap = new globalThis.Map<string, ImageLayer<ImageCanvasSource>>();
+  private overlayBitmapMap = new globalThis.Map<string, HTMLImageElement | HTMLCanvasElement>();
+  private overlayCfgMap = new globalThis.Map<string, CustomImageOverlay>();
+  private overlayLoadingSet = new Set<string>();
+  private georefDragActive = false;
+  private georefDragging = false;
+  private georefDragStartPx: [number, number] | null = null;
+  private georefDragStartCenter3857: [number, number] | null = null;
+  private georefActiveDraftId: string | null = null;
   private currentDatum: DatumType = 'WGS84';
   private settingsRef: AppSettings;
 
@@ -175,38 +189,27 @@ export class MapController {
     this.lastPoiRevealZoom = initialSettings.poiRevealZoom ?? 13;
     this.callbacks = callbacks;
 
-    // 主体 AOI 范围多边形层（如广州大学校园范围）
+    // 主体 AOI 范围多边形层：半透明透底掩膜 + 橙色外轮廓线，不加繁杂文字标注
     const aoiLayer = new VectorLayer({
       source: this.aoiSource,
       zIndex: 18,
-      style: (feat) => {
-        const label = String(feat.get('label') ?? '');
-        return [
-          new Style({
-            fill: new Fill({ color: 'rgba(30, 86, 65, 0.16)' }),
-            stroke: new Stroke({
-              color: 'rgba(246, 242, 233, 0.85)',
-              width: 5,
-            }),
+      style: () => [
+        new Style({
+          fill: new Fill({ color: 'rgba(234, 106, 36, 0.14)' }),
+          stroke: new Stroke({
+            color: 'rgba(255, 255, 255, 0.45)',
+            width: 4.5,
           }),
-          new Style({
-            stroke: new Stroke({
-              color: '#1e5641',
-              width: 2.4,
-              lineDash: [8, 5],
-            }),
-            text: label
-              ? new Text({
-                  text: label,
-                  font: '700 13px "Songti SC", "STSong", Georgia, serif',
-                  fill: new Fill({ color: '#164232' }),
-                  stroke: new Stroke({ color: 'rgba(246, 242, 233, 0.96)', width: 4.5 }),
-                  overflow: true,
-                })
-              : undefined,
+        }),
+        new Style({
+          stroke: new Stroke({
+            color: '#ea6a24',
+            width: 2.6,
+            lineCap: 'round',
+            lineJoin: 'round',
           }),
-        ];
-      },
+        }),
+      ],
     });
 
     const chainLayer = new VectorLayer({
@@ -389,16 +392,16 @@ export class MapController {
       style: (feat) =>
         new Style({
           image: new CircleStyle({
-            radius: 11.5,
+            radius: 10.5,
             fill: new Fill({ color: '#1e5641' }),
-            stroke: new Stroke({ color: '#f6f2e9', width: 3.2 }),
+            stroke: new Stroke({ color: '#f6f2e9', width: 2.6 }),
           }),
           text: new Text({
             text: String(feat.get('name') ?? ''),
-            offsetY: -24,
+            offsetY: -22,
             font: '700 12.5px "Songti SC", Georgia, serif',
             fill: new Fill({ color: '#1e5641' }),
-            stroke: new Stroke({ color: '#f6f2e9', width: 4.5 }),
+            stroke: new Stroke({ color: 'rgba(246, 242, 233, 0.92)', width: 2.8 }),
           }),
         }),
     });
@@ -543,7 +546,10 @@ export class MapController {
             ? '700 13.5px "Songti SC", "STSong", Georgia, serif'
             : '700 12.5px "Songti SC", "STSong", Georgia, serif',
           fill: new Fill({ color: visited ? '#164232' : '#1c2420' }),
-          stroke: new Stroke({ color: 'rgba(246, 242, 233, 0.96)', width: 4.5 }),
+          stroke: new Stroke({
+            color: 'rgba(246, 242, 233, 0.92)',
+            width: selected || isNavigatingTarget ? 3.0 : 2.8,
+          }),
         }),
       }),
     ];
@@ -562,6 +568,19 @@ export class MapController {
     };
 
     viewport.addEventListener('pointerdown', (e) => {
+      if (this.georefDragActive && this.georefActiveDraftId && e.button === 0) {
+        const draftCfg = this.overlayCfgMap.get(this.georefActiveDraftId);
+        if (draftCfg) {
+          this.georefDragging = true;
+          this.georefDragStartPx = [e.clientX, e.clientY];
+          const [mx, my] = this.toMapCoord(draftCfg.centerWgs84.lon, draftCfg.centerWgs84.lat);
+          this.georefDragStartCenter3857 = [mx, my];
+          viewport.setPointerCapture?.(e.pointerId);
+          e.stopPropagation();
+          e.preventDefault();
+          return;
+        }
+      }
       if (this.dragBox.getActive() || e.button === 2) return;
       cancelLongPress();
       this.pointerDownPx = [e.clientX, e.clientY];
@@ -573,19 +592,45 @@ export class MapController {
         const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
         this.callbacks.onLongPressMap(wgs);
       }, 550);
-    });
+    }, true);
 
     viewport.addEventListener('pointermove', (e) => {
+      if (this.georefDragging && this.georefDragStartPx && this.georefDragStartCenter3857 && this.georefActiveDraftId) {
+        const res = this.map.getView().getResolution() ?? 1;
+        const dx = (e.clientX - this.georefDragStartPx[0]) * res;
+        const dy = -(e.clientY - this.georefDragStartPx[1]) * res;
+        const newMx = this.georefDragStartCenter3857[0] + dx;
+        const newMy = this.georefDragStartCenter3857[1] + dy;
+        const [lon, lat] = toLonLat([newMx, newMy]);
+        const wgs = inverseFromLayerDatum(lon, lat, this.currentDatum);
+        const cur = this.overlayCfgMap.get(this.georefActiveDraftId);
+        if (cur) {
+          this.overlayCfgMap.set(this.georefActiveDraftId, { ...cur, centerWgs84: wgs });
+          this.overlayLayerMap.get(this.georefActiveDraftId)?.getSource()?.changed();
+        }
+        this.callbacks.onDragGeorefCenter(wgs);
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
       if (!this.pointerDownPx) return;
       const dx = e.clientX - this.pointerDownPx[0];
       const dy = e.clientY - this.pointerDownPx[1];
       if (Math.hypot(dx, dy) > 10) {
         cancelLongPress();
       }
-    });
+    }, true);
 
-    viewport.addEventListener('pointerup', cancelLongPress);
-    viewport.addEventListener('pointercancel', cancelLongPress);
+    const endGeorefDrag = () => {
+      if (this.georefDragging) {
+        this.georefDragging = false;
+        this.georefDragStartPx = null;
+        this.georefDragStartCenter3857 = null;
+      }
+      cancelLongPress();
+    };
+    viewport.addEventListener('pointerup', endGeorefDrag, true);
+    viewport.addEventListener('pointercancel', endGeorefDrag, true);
     viewport.addEventListener('pointerleave', cancelLongPress);
 
     viewport.addEventListener('contextmenu', (e) => {
@@ -648,21 +693,22 @@ export class MapController {
         return;
       }
 
-      // 2) 检测搜索预览临时 POI
-      let hitPreview = false;
+      // 2) 检测保留的搜索结果点
+      let hitSearchedId: string | null = null;
       this.map.forEachFeatureAtPixel(
         evt.pixel,
         (feature) => {
-          if (feature.get('isPreviewPoi')) {
-            hitPreview = true;
+          const sid = feature.get('searchedPoiId');
+          if (typeof sid === 'string') {
+            hitSearchedId = sid;
             return true;
           }
           return false;
         },
         { hitTolerance: 14 }
       );
-      if (hitPreview) {
-        this.callbacks.onSelectPreviewPoi();
+      if (hitSearchedId) {
+        this.callbacks.onSelectSearchedPoi(hitSearchedId);
         return;
       }
 
@@ -1048,47 +1094,259 @@ export class MapController {
       );
     }
 
-    // 4) 搜索预览临时点（仅未收藏时展示）
+    // 4) 所有搜索过的点位持久化保留（仅显示地点名，去掉“(未收藏)”冗余文字）
     this.previewSource.clear();
-    if (previewCandidate) {
+    const listToShow =
+      previewCandidate && !this.callbacks ? [previewCandidate] : undefined;
+    void listToShow;
+  }
+
+  /** 渲染所有已搜索过且保留在地图上的地点 */
+  syncSearchedPois(searchedPois: SearchPoiCandidate[]): void {
+    this.previewSource.clear();
+    for (const c of searchedPois) {
       this.previewSource.addFeature(
         new Feature({
-          geometry: new Point(
-            this.toMapCoord(previewCandidate.lonWgs84, previewCandidate.latWgs84)
-          ),
-          isPreviewPoi: true,
-          name: `${previewCandidate.name}（未收藏）`,
+          geometry: new Point(this.toMapCoord(c.lonWgs84, c.latWgs84)),
+          searchedPoiId: c.id,
+          name: c.name,
         })
       );
     }
   }
 
-  /** 同步渲染当前选中 POI 的主体 AOI 多边形边界与关联其他门 */
-  syncEnrichment(enrichment: PoiEnrichmentData | null): void {
+  /** 同步渲染所有保留的 AOI 范围（橙色描边 + 透底掩膜，无文字）以及当前选中 POI 的门标记 */
+  syncEnrichmentAndAois(
+    pinnedAois: Record<string, PoiAoiGeometry>,
+    activeEnrichment: PoiEnrichmentData | null
+  ): void {
     this.aoiSource.clear();
     this.gateSource.clear();
-    if (!enrichment) return;
 
-    if (enrichment.aoi && enrichment.aoi.polygonsWgs84.length > 0) {
-      const shiftedMulti = enrichment.aoi.polygonsWgs84.map((poly) =>
+    for (const aoi of Object.values(pinnedAois)) {
+      if (!aoi.polygonsWgs84.length) continue;
+      const shiftedMulti = aoi.polygonsWgs84.map((poly) =>
         poly.map((ring) => ring.map(([lon, lat]) => this.toMapCoord(lon, lat)))
       );
-      this.aoiSource.addFeature(
-        new Feature({
-          geometry: new MultiPolygon(shiftedMulti),
-          label: `${enrichment.aoi.name}（AOI 范围）`,
-        })
-      );
+      this.aoiSource.addFeature(new Feature({ geometry: new MultiPolygon(shiftedMulti) }));
     }
 
-    for (const gate of enrichment.gates) {
-      this.gateSource.addFeature(
-        new Feature({
-          geometry: new Point(this.toMapCoord(gate.lonWgs84, gate.latWgs84)),
-          gateData: gate,
-          shortLabel: gate.shortLabel,
-        })
-      );
+    if (activeEnrichment) {
+      for (const gate of activeEnrichment.gates) {
+        this.gateSource.addFeature(
+          new Feature({
+            geometry: new Point(this.toMapCoord(gate.lonWgs84, gate.latWgs84)),
+            gateData: gate,
+            shortLabel: gate.shortLabel,
+          })
+        );
+      }
+    }
+  }
+
+  private async loadOverlayDrawable(
+    cfg: CustomImageOverlay,
+    draftBlob: Blob | null
+  ): Promise<HTMLImageElement | HTMLCanvasElement | null> {
+    const isTiff = cfg.kind === 'cog_geotiff' || cfg.kind === 'local_geotiff';
+    if (isTiff) {
+      try {
+        const geotiffMod = await import('geotiff');
+        let tiff;
+        if (cfg.kind === 'local_geotiff') {
+          const blob =
+            draftBlob || (cfg.blobKey ? await getOverlayBlob(cfg.blobKey, this.settingsRef) : null);
+          if (!blob) return null;
+          tiff = await geotiffMod.fromBlob(blob);
+        } else if (cfg.sourceUrl) {
+          tiff = await geotiffMod.fromUrl(cfg.sourceUrl);
+        } else {
+          return null;
+        }
+        const image = await tiff.getImage();
+        const iw = image.getWidth();
+        const ih = image.getHeight();
+        const maxSide = 1200;
+        const scale = Math.min(1, maxSide / Math.max(iw, ih));
+        const dw = Math.max(1, Math.round(iw * scale));
+        const dh = Math.max(1, Math.round(ih * scale));
+        const raster = await image.readRGB({ width: dw, height: dh, interleave: true });
+        const canvas = document.createElement('canvas');
+        canvas.width = dw;
+        canvas.height = dh;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        const imgData = ctx.createImageData(dw, dh);
+        const src = raster as Uint8Array | Uint16Array | Float32Array;
+        const pxCount = dw * dh;
+        for (let i = 0; i < pxCount; i++) {
+          imgData.data[i * 4] = Number(src[i * 3] ?? 0);
+          imgData.data[i * 4 + 1] = Number(src[i * 3 + 1] ?? 0);
+          imgData.data[i * 4 + 2] = Number(src[i * 3 + 2] ?? 0);
+          imgData.data[i * 4 + 3] = 255;
+        }
+        ctx.putImageData(imgData, 0, 0);
+        return canvas;
+      } catch {
+        return null;
+      }
+    }
+
+    let url = cfg.sourceUrl ?? '';
+    let shouldRevoke = false;
+    const localBlob =
+      draftBlob || (cfg.blobKey ? await getOverlayBlob(cfg.blobKey, this.settingsRef) : null);
+    if (localBlob) {
+      url = URL.createObjectURL(localBlob);
+      shouldRevoke = true;
+    }
+    if (!url) return null;
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      if (!shouldRevoke) {
+        img.crossOrigin = 'anonymous';
+      }
+      img.onload = () => {
+        if (shouldRevoke) URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = () => {
+        if (shouldRevoke) URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      img.src = url;
+    });
+  }
+
+  /** 同步渲染全部自定义影像/手绘地图/GeoTIFF 以及配准中草稿（支持任意角度旋转与拖拽） */
+  syncCustomOverlays(
+    overlays: CustomImageOverlay[],
+    georefDraft: CustomImageOverlay | null,
+    georefDraftBlob: Blob | null,
+    dragMode: 'image' | 'map'
+  ): void {
+    this.georefActiveDraftId = georefDraft?.id ?? null;
+    this.georefDragActive = Boolean(georefDraft && dragMode === 'image');
+
+    const viewport = this.map.getViewport();
+    if (viewport && this.georefDragActive) {
+      viewport.style.cursor = 'move';
+    }
+
+    const combined: CustomImageOverlay[] = georefDraft
+      ? [...overlays.filter((o) => o.id !== georefDraft.id), georefDraft]
+      : overlays;
+
+    const keepIds = new Set(combined.map((o) => o.id));
+    for (const [id, layer] of this.overlayLayerMap.entries()) {
+      if (!keepIds.has(id)) {
+        this.map.removeLayer(layer);
+        this.overlayLayerMap.delete(id);
+        this.overlayBitmapMap.delete(id);
+        this.overlayCfgMap.delete(id);
+      }
+    }
+
+    for (const cfg of combined) {
+      this.overlayCfgMap.set(cfg.id, cfg);
+      if (!this.overlayBitmapMap.has(cfg.id) && !this.overlayLoadingSet.has(cfg.id)) {
+        this.overlayLoadingSet.add(cfg.id);
+        const draftBlobForThis = georefDraft && georefDraft.id === cfg.id ? georefDraftBlob : null;
+        void this.loadOverlayDrawable(cfg, draftBlobForThis)
+          .then((drawable) => {
+            this.overlayLoadingSet.delete(cfg.id);
+            if (!drawable) return;
+            this.overlayBitmapMap.set(cfg.id, drawable);
+            this.overlayLayerMap.get(cfg.id)?.getSource()?.changed();
+          })
+          .catch(() => {
+            this.overlayLoadingSet.delete(cfg.id);
+          });
+      }
+
+      let layer = this.overlayLayerMap.get(cfg.id);
+      if (!layer) {
+        const source = new ImageCanvasSource({
+          canvasFunction: (extent, resolution, pixelRatio, size) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(size[0]));
+            canvas.height = Math.max(1, Math.round(size[1]));
+            const drawable = this.overlayBitmapMap.get(cfg.id);
+            const curCfg = this.overlayCfgMap.get(cfg.id);
+            if (!drawable || !curCfg || !curCfg.visible) return canvas;
+
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return canvas;
+
+            const [tlW, trW, , blW] = computeOverlayCornersWgs84(
+              curCfg.centerWgs84,
+              curCfg.widthMeters,
+              curCfg.heightMeters,
+              curCfg.rotationDeg
+            );
+            const tlM = this.toMapCoord(tlW[0], tlW[1]);
+            const trM = this.toMapCoord(trW[0], trW[1]);
+            const blM = this.toMapCoord(blW[0], blW[1]);
+
+            const toPx = (m: number[]): [number, number] => [
+              ((m[0] - extent[0]) / resolution) * pixelRatio,
+              ((extent[3] - m[1]) / resolution) * pixelRatio,
+            ];
+
+            const tl = toPx(tlM);
+            const tr = toPx(trM);
+            const bl = toPx(blM);
+
+            const dw = drawable.width || 1;
+            const dh = drawable.height || 1;
+            const a = (tr[0] - tl[0]) / dw;
+            const b = (tr[1] - tl[1]) / dw;
+            const c = (bl[0] - tl[0]) / dh;
+            const d = (bl[1] - tl[1]) / dh;
+            const e = tl[0];
+            const f = tl[1];
+
+            ctx.save();
+            ctx.setTransform(a, b, c, d, e, f);
+            ctx.drawImage(drawable, 0, 0, dw, dh);
+            ctx.restore();
+
+            // 配准草稿态绘制醒目虚线边界辅助对齐
+            if (this.georefActiveDraftId === cfg.id) {
+              const br: [number, number] = [tr[0] + (bl[0] - tl[0]), tr[1] + (bl[1] - tl[1])];
+              ctx.save();
+              ctx.strokeStyle = '#ea6a24';
+              ctx.lineWidth = 2.5 * pixelRatio;
+              ctx.setLineDash([8 * pixelRatio, 5 * pixelRatio]);
+              ctx.beginPath();
+              ctx.moveTo(tl[0], tl[1]);
+              ctx.lineTo(tr[0], tr[1]);
+              ctx.lineTo(br[0], br[1]);
+              ctx.lineTo(bl[0], bl[1]);
+              ctx.closePath();
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            return canvas;
+          },
+          ratio: 1,
+        });
+        layer = new ImageLayer({
+          source,
+          visible: cfg.visible,
+          opacity: cfg.opacity,
+          zIndex: georefDraft && georefDraft.id === cfg.id ? 15 : 12,
+        });
+        this.overlayLayerMap.set(cfg.id, layer);
+        this.map.addLayer(layer);
+      } else {
+        layer.setVisible(cfg.visible);
+        layer.setOpacity(cfg.opacity);
+        layer.setZIndex(georefDraft && georefDraft.id === cfg.id ? 15 : 12);
+        layer.getSource()?.changed();
+      }
     }
   }
 

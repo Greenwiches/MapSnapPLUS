@@ -663,3 +663,156 @@ export async function clearAllTileCache(
 ): Promise<void> {
   await clearBrowseTileCache(settings);
 }
+
+/** 保存自定义导入的手绘地图 / 遥感影像二进制 */
+export async function putOverlayBlob(
+  key: string,
+  blob: Blob,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const b64 = arrayBufferToBase64(await blob.arrayBuffer());
+    await Filesystem.writeFile({
+      path: `${cfg.basePath}/overlays/${key}`,
+      data: b64,
+      directory: cfg.directory,
+      recursive: true,
+    });
+    return;
+  }
+
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const dir = await getNestedDir(webDirHandle, ['overlays'], true);
+      const fh = await dir.getFileHandle(key, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    } catch {
+      // ignore and persist to IndexedDB
+    }
+  }
+
+  await db.overlayBlobs.put({
+    key,
+    blob,
+    sizeBytes: blob.size,
+    createdAt: Date.now(),
+  });
+}
+
+export async function getOverlayBlob(
+  key: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<Blob | null> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    try {
+      const res = await Filesystem.readFile({
+        path: `${cfg.basePath}/overlays/${key}`,
+        directory: cfg.directory,
+      });
+      if (typeof res.data === 'string') {
+        const mime = key.toLowerCase().endsWith('.png')
+          ? 'image/png'
+          : key.toLowerCase().endsWith('.tif') || key.toLowerCase().endsWith('.tiff')
+          ? 'image/tiff'
+          : 'image/jpeg';
+        return base64ToBlob(res.data, mime);
+      }
+      return res.data;
+    } catch {
+      return null;
+    }
+  }
+
+  const rec = await db.overlayBlobs.get(key);
+  if (rec?.blob) return rec.blob;
+
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const dir = await getNestedDir(webDirHandle, ['overlays'], false);
+      const fh = await dir.getFileHandle(key, { create: false });
+      return await fh.getFile();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function deleteOverlayBlob(
+  key: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    try {
+      await Filesystem.deleteFile({
+        path: `${cfg.basePath}/overlays/${key}`,
+        directory: cfg.directory,
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  await db.overlayBlobs.delete(key);
+}
+
+/**
+ * 将地理配准生成的 World File (.pgw/.jgw/.tfw/.wld) 与 .prj 写入与影像相同的目录
+ */
+export async function saveSidecarWorldFile(
+  worldFileName: string,
+  worldText: string,
+  prjFileName: string,
+  prjText: string,
+  settings: Pick<AppSettings, 'storageLocationMode' | 'customStoragePath'>,
+  downloadOnPlainWeb = false
+): Promise<{ savedPath: string }> {
+  if (Capacitor.isNativePlatform()) {
+    const cfg = getNativeDirConfig(settings);
+    const wPath = `${cfg.basePath}/overlays/${worldFileName}`;
+    const pPath = `${cfg.basePath}/overlays/${prjFileName}`;
+    await Filesystem.writeFile({
+      path: wPath,
+      data: btoa(unescape(encodeURIComponent(worldText))),
+      directory: cfg.directory,
+      recursive: true,
+    });
+    await Filesystem.writeFile({
+      path: pPath,
+      data: btoa(unescape(encodeURIComponent(prjText))),
+      directory: cfg.directory,
+      recursive: true,
+    });
+    return { savedPath: `${cfg.basePath}/overlays/${worldFileName}` };
+  }
+
+  if (settings.storageLocationMode === 'custom_dir' && webDirHandle) {
+    try {
+      const dir = await getNestedDir(webDirHandle, ['overlays'], true);
+      const wfh = await dir.getFileHandle(worldFileName, { create: true });
+      const ww = await wfh.createWritable();
+      await ww.write(new Blob([worldText], { type: 'text/plain;charset=utf-8' }));
+      await ww.close();
+      const pfh = await dir.getFileHandle(prjFileName, { create: true });
+      const pw = await pfh.createWritable();
+      await pw.write(new Blob([prjText], { type: 'text/plain;charset=utf-8' }));
+      await pw.close();
+      return { savedPath: `${webDirHandle.name}/overlays/${worldFileName}` };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (downloadOnPlainWeb) {
+    await saveExportFile(worldFileName, worldText, 'text/plain;charset=utf-8', settings, false);
+    await saveExportFile(prjFileName, prjText, 'text/plain;charset=utf-8', settings, false);
+    return { savedPath: `已下载 ${worldFileName} 与 ${prjFileName}` };
+  }
+
+  return { savedPath: `已保存于应用内（${worldFileName}，可在图层面板随时导出）` };
+}
