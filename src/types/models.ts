@@ -90,6 +90,8 @@ export interface RouteSegment {
 export interface RouteOptionSummary {
   id: string;
   label: string;
+  /** 途经主要道路或换乘线路摘要（如「经 临江大道、阅江西路」） */
+  viaSummary?: string;
   distanceM: number;
   durationS: number;
   costYuan?: number;

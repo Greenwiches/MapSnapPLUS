@@ -44,7 +44,7 @@ const MODE_OPTIONS: Array<{ value: RouteMode; label: string; Icon: typeof Footpr
 export function TripPanel() {
   const [newTripName, setNewTripName] = useState('');
   const [showAddTrip, setShowAddTrip] = useState(false);
-  const [showSteps, setShowSteps] = useState(false);
+  const [showSteps, setShowSteps] = useState(true);
   const [useGpsStart, setUseGpsStart] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
 
@@ -71,6 +71,7 @@ export function TripPanel() {
   const setRouteMode = useAppStore((s) => s.setRouteMode);
   const planActiveTripRoute = useAppStore((s) => s.planActiveTripRoute);
   const selectActiveTripRouteOption = useAppStore((s) => s.selectActiveTripRouteOption);
+  const openTripRouteInspector = useAppStore((s) => s.openTripRouteInspector);
   const clearActiveTripRoute = useAppStore((s) => s.clearActiveTripRoute);
   const startNavigationForActiveTrip = useAppStore((s) => s.startNavigationForActiveTrip);
   const setShareModalOpen = useAppStore((s) => s.setShareModalOpen);
@@ -457,7 +458,7 @@ export function TripPanel() {
           })}
         </div>
 
-        {/* 多方案等宽胶囊切换（与地图点击双向联动，无裁切） */}
+        {/* 多方案等宽胶囊切换（与地图点击双向联动，展示主要道路摘要） */}
         {alternatives.length > 1 && !routeStale && (
           <div
             className={`grid gap-1.5 ${
@@ -471,7 +472,7 @@ export function TripPanel() {
                   key={opt.id}
                   type="button"
                   onClick={() => void selectActiveTripRouteOption(opt.id)}
-                  className={`atlas-press min-w-0 px-2 py-1.5 rounded-2xl text-center border ${
+                  className={`atlas-press min-w-0 px-2 py-1.5 rounded-2xl text-left border ${
                     sel
                       ? 'bg-[#1e5641] text-[#f6f2e9] border-[#1e5641]'
                       : 'bg-[#f6f2e9] text-[#1c2420] border-[#1c2420]/10 hover:bg-[#eae3d2]'
@@ -482,8 +483,13 @@ export function TripPanel() {
                     {idx === 0 ? ' · 推荐' : ''}
                   </div>
                   <div className="text-[10.5px] font-instrument font-bold whitespace-nowrap truncate mt-0.5">
-                    {formatDuration(opt.durationS)} · {(opt.distanceM / 1000).toFixed(1)}k
+                    {formatDuration(opt.durationS)} · {(opt.distanceM / 1000).toFixed(1)} km
                   </div>
+                  {(opt.viaSummary || opt.transitSummary) && (
+                    <div className="text-[9.5px] opacity-75 truncate mt-0.5">
+                      {opt.viaSummary || opt.transitSummary}
+                    </div>
+                  )}
                 </button>
               );
             })}
@@ -528,63 +534,107 @@ export function TripPanel() {
           )}
         </div>
 
-        {activeRoute && (
-          <div className="rounded-2xl bg-[#f6f2e9] px-3 py-2 space-y-1.5">
-            <button
-              type="button"
-              onClick={() => setShowSteps((v) => !v)}
-              className="w-full flex items-center justify-between text-left"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#1c2420]">
-                <span className="font-instrument">
-                  {formatDistance(activeRoute.totalDistanceM)} ·{' '}
-                  {formatDuration(activeRoute.totalDurationS)}
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                    routeStale
-                      ? 'bg-[#b88028]/18 text-[#6d460d]'
-                      : 'bg-[#2a7b5c]/14 text-[#1e5641]'
-                  }`}
+        {activeRoute && (() => {
+          const totalSteps = activeRoute.segments.reduce((s, seg) => s + seg.steps.length, 0);
+          return (
+            <div className="rounded-2xl bg-[#f6f2e9] px-3 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSteps((v) => !v)}
+                  className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
                 >
-                  {routeStale ? '过期' : '已离线存档'}
-                </span>
+                  <span className="text-xs font-semibold font-instrument text-[#1c2420] truncate">
+                    {formatDistance(activeRoute.totalDistanceM)} ·{' '}
+                    {formatDuration(activeRoute.totalDurationS)}
+                  </span>
+                  <span
+                    className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      routeStale
+                        ? 'bg-[#b88028]/18 text-[#6d460d]'
+                        : 'bg-[#2a7b5c]/14 text-[#1e5641]'
+                    }`}
+                  >
+                    {routeStale ? '过期' : '已离线缓存'}
+                  </span>
+                  {showSteps ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-[#5f6862] shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#5f6862] shrink-0" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openTripRouteInspector(selectedOptId)}
+                  className="shrink-0 text-[10.5px] font-semibold text-[#1e5641] hover:underline"
+                >
+                  大图详情
+                </button>
               </div>
-              {showSteps ? (
-                <ChevronDown className="w-4 h-4 text-[#5f6862]" />
-              ) : (
-                <ChevronUp className="w-4 h-4 text-[#5f6862]" />
-              )}
-            </button>
 
-            {showSteps && (
-              <div className="max-h-36 overflow-y-auto thin-scroll space-y-2 pt-1.5 border-t border-[#1c2420]/8">
-                {activeRoute.segments.map((seg, sIdx) => (
-                  <div key={sIdx} className="space-y-1">
-                    <div className="text-[11px] font-bold text-[#1e5641]">
-                      段 {sIdx + 1}：
-                      {seg.fromPoiId === '__gps_origin__'
-                        ? '当前位置'
-                        : poiNameById.get(seg.fromPoiId) ?? '起点'}{' '}
-                      → {poiNameById.get(seg.toPoiId) ?? '终点'}（
-                      {formatDistance(seg.distanceM)}）
-                    </div>
-                    <ol className="space-y-0.5 pl-4 list-decimal text-[11px] text-[#5f6862]">
-                      {seg.steps.map((st, idx) => (
-                        <li key={idx}>
-                          {st.instruction}{' '}
-                          <span className="font-instrument text-[#8c928c]">
-                            ({formatDistance(st.distanceM)})
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
+              {showSteps && (
+                <div className="max-h-44 overflow-y-auto thin-scroll space-y-2 pt-1.5 border-t border-[#1c2420]/8">
+                  <div className="text-[10.5px] font-medium text-[#5f6862]">
+                    具体路线步骤（共 <span className="font-instrument">{totalSteps}</span> 步，点击可定位）
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+                  {totalSteps === 0 ? (
+                    <p className="text-[11px] text-[#5f6862] py-1">
+                      当前路线暂无细分路口步骤，请重新规划获取完整指引。
+                    </p>
+                  ) : (
+                    activeRoute.segments.map((seg, sIdx) => (
+                      <div key={sIdx} className="space-y-1">
+                        <div className="text-[11px] font-bold text-[#1e5641]">
+                          段 {sIdx + 1}：
+                          {seg.fromPoiId === '__gps_origin__'
+                            ? '当前/上次位置'
+                            : poiNameById.get(seg.fromPoiId) ?? '起点'}{' '}
+                          → {poiNameById.get(seg.toPoiId) ?? '终点'}（
+                          {formatDistance(seg.distanceM)}）
+                        </div>
+                        <ol className="space-y-1">
+                          {seg.steps.map((st, idx) => (
+                            <li key={idx}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (st.endCoordWgs84) {
+                                    flyTo(st.endCoordWgs84[0], st.endCoordWgs84[1], 16);
+                                  }
+                                }}
+                                className="w-full text-left flex items-start gap-2 text-[11px] text-[#1c2420] hover:bg-[#eae3d2]/70 rounded-lg px-1.5 py-1"
+                              >
+                                <span className="w-4 h-4 rounded-full bg-[#1e5641]/14 text-[#1e5641] font-instrument text-[9.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                                  {idx + 1}
+                                </span>
+                                <span className="flex-1 leading-snug">
+                                  {st.instruction}
+                                  {st.road && st.road !== '无名道路' && (
+                                    <span className="ml-1 text-[10px] text-[#5f6862] bg-[#eae3d2] px-1.5 py-0.2 rounded">
+                                      {st.road}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="font-instrument text-[10px] text-[#5f6862] shrink-0 text-right leading-tight">
+                                  {formatDistance(st.distanceM)}
+                                  {st.durationS >= 60 && (
+                                    <div className="text-[9.5px] text-[#8c928c]">
+                                      约{Math.round(st.durationS / 60)}分
+                                    </div>
+                                  )}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

@@ -428,6 +428,23 @@ async function planSegmentPair(
   };
 }
 
+/** 从路线步骤中按累计里程提取 2–3 条最具辨识度的主要道路名 */
+export function summarizeOptionViaRoads(steps: RouteStep[], maxCount = 3): string {
+  const byRoad = new Map<string, number>();
+  for (const st of steps) {
+    const raw = (st.road ?? '').trim();
+    if (!raw || raw === '无名道路' || raw === '内部道路' || raw === '人行道') continue;
+    const primary = raw.split('/')[0].trim();
+    if (!primary || primary === '无名道路') continue;
+    byRoad.set(primary, (byRoad.get(primary) ?? 0) + (st.distanceM || 0));
+  }
+  const top = Array.from(byRoad.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxCount)
+    .map(([name]) => name);
+  return top.length > 0 ? `经 ${top.join('、')}` : '';
+}
+
 /** 公交地铁综合路径规划（返回最多 3 套换乘方案对比） */
 async function planTransitOptions(
   origin: CoordinateWgs84,
@@ -483,11 +500,14 @@ async function planTransitOptions(
               name?: string;
               distance?: string;
               duration?: string;
+              via_num?: string | number;
               departure_stop?: { name?: string };
               arrival_stop?: { name?: string };
               polyline?: string;
             }>;
           };
+          entrance?: { name?: string };
+          exit?: { name?: string };
         }>;
       }>;
     };
@@ -513,10 +533,18 @@ async function planTransitOptions(
         lineNames.push(shortName);
         const lCoords = parsePolyline(line.polyline);
         appendCoords(coords, lCoords);
+        const viaNum = Number(line.via_num ?? 0);
+        const stopCountNote = Number.isFinite(viaNum) && viaNum > 0 ? `（共 ${viaNum + 1} 站）` : '';
+        const gateNote = [
+          seg.entrance?.name ? `${seg.entrance.name}进站` : '',
+          seg.exit?.name ? `${seg.exit.name}出站` : '',
+        ]
+          .filter(Boolean)
+          .join('，');
         steps.push({
           instruction: `乘坐 ${shortName}：${line.departure_stop?.name ?? '起点站'} → ${
             line.arrival_stop?.name ?? '下车站'
-          }`,
+          }${stopCountNote}${gateNote ? ` · ${gateNote}` : ''}`,
           road: shortName,
           distanceM: Number(line.distance ?? 0) || 0,
           durationS: Number(line.duration ?? 0) || 0,
@@ -535,6 +563,7 @@ async function planTransitOptions(
     return {
       id: `transit_opt_${idx}`,
       label: idx === 0 ? `推荐 · ${summary}` : `方案 ${idx + 1} · ${summary}`,
+      viaSummary: summary,
       distanceM: distM,
       durationS: durS,
       costYuan,
@@ -666,6 +695,7 @@ async function requestDrivingAlternatives(
   const candidates: RouteOptionSummary[] = mainPaths.map((p, idx) => ({
     id: `${idPrefix}_10_${idx}`,
     label: idx === 0 ? '推荐路线' : `方案${idx + 1} · 备选`,
+    viaSummary: summarizeOptionViaRoads(p.steps),
     distanceM: p.distanceM,
     durationS: p.durationS,
     segments: [
@@ -692,6 +722,7 @@ async function requestDrivingAlternatives(
       candidates.push({
         id: `${idPrefix}_s${i === 0 ? 2 : 4}`,
         label: `备选 · ${strategyNames[i]}`,
+        viaSummary: summarizeOptionViaRoads(p.steps),
         distanceM: p.distanceM,
         durationS: p.durationS,
         segments: [
@@ -750,6 +781,7 @@ async function requestActiveModeOptions(
       return {
         id: `bicycling_${idx}`,
         label: idx === 0 ? '推荐骑行' : `备选骑行 ${idx + 1}`,
+        viaSummary: summarizeOptionViaRoads(steps),
         distanceM: distM,
         durationS: durS,
         segments: [
@@ -782,6 +814,7 @@ async function requestActiveModeOptions(
     return {
       id: `walking_${idx}`,
       label: idx === 0 ? '推荐步行' : `备选步行 ${idx + 1}`,
+      viaSummary: summarizeOptionViaRoads(steps),
       distanceM: distM,
       durationS: durS,
       segments: [

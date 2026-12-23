@@ -387,56 +387,92 @@ export function RoutePreviewCard() {
                     <p className="text-[10px] font-instrument opacity-80 mt-0.5 truncate">
                       {formatDistance(opt.distanceM)}
                       {opt.costYuan !== undefined ? ` · ¥${opt.costYuan}` : ''}
+                      {opt.walkingDistanceM !== undefined && opt.walkingDistanceM > 0
+                        ? ` · 步行${formatDistance(opt.walkingDistanceM)}`
+                        : ''}
                     </p>
+                    {(opt.viaSummary || opt.transitSummary) && (
+                      <div className="text-[9.5px] opacity-75 truncate mt-0.5">
+                        {opt.viaSummary || opt.transitSummary}
+                      </div>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {/* 具体分步路线说明 */}
-            {allSteps.length > 0 && (
-              <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2 space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowSteps((v) => !v)}
-                  className="w-full flex items-center justify-between text-xs font-semibold text-[#1c2420]"
-                >
-                  <span>
-                    具体路线详情（共 <span className="font-instrument">{allSteps.length}</span> 步）
-                  </span>
-                  {showSteps ? (
-                    <ChevronUp className="w-4 h-4 text-[#5f6862]" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-[#5f6862]" />
-                  )}
-                </button>
-                {showSteps && (
-                  <ol className="max-h-36 overflow-y-auto thin-scroll space-y-1 pt-1 border-t border-[#1c2420]/8">
-                    {allSteps.map((st, idx) => (
-                      <li key={st.key}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (st.endCoordWgs84) {
-                              flyTo(st.endCoordWgs84[0], st.endCoordWgs84[1], 16);
-                            }
-                          }}
-                          className="w-full text-left flex items-start gap-2 text-[11px] text-[#1c2420] hover:bg-[#f6f2e9]/70 rounded-lg px-1.5 py-1"
-                        >
-                          <span className="w-4 h-4 rounded-full bg-[#1e5641]/14 text-[#1e5641] font-instrument text-[9.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          <span className="flex-1 leading-snug">{st.instruction}</span>
-                          <span className="font-instrument text-[10px] text-[#5f6862] shrink-0">
-                            {formatDistance(st.distanceM)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
+            {/* 具体分步路线说明（默认展开，含起终点节点、主要道路、距离与耗时） */}
+            <div className="rounded-2xl bg-[#eae3d2]/75 px-3.5 py-2.5 space-y-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSteps((v) => !v)}
+                className="w-full flex items-center justify-between text-xs font-semibold text-[#1c2420]"
+              >
+                <span>
+                  具体路线步骤（共 <span className="font-instrument">{allSteps.length}</span> 步，点击定位）
+                </span>
+                {showSteps ? (
+                  <ChevronUp className="w-4 h-4 text-[#5f6862]" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[#5f6862]" />
                 )}
-              </div>
-            )}
+              </button>
+              {showSteps && (
+                <div className="max-h-52 overflow-y-auto thin-scroll space-y-1.5 pt-1.5 border-t border-[#1c2420]/8">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-[#1e5641] px-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#1e5641] shrink-0" />
+                    <span className="truncate">起点：{preview.origin.name}</span>
+                  </div>
+
+                  {allSteps.length === 0 ? (
+                    <p className="text-[11px] text-[#5f6862] px-1.5 py-1">
+                      当前路线距离较近或无细分转向步骤，沿地图高亮路线直达即可。
+                    </p>
+                  ) : (
+                    <ol className="space-y-1">
+                      {allSteps.map((st, idx) => (
+                        <li key={st.key}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (st.endCoordWgs84) {
+                                flyTo(st.endCoordWgs84[0], st.endCoordWgs84[1], 16);
+                              }
+                            }}
+                            className="w-full text-left flex items-start gap-2 text-[11px] text-[#1c2420] hover:bg-[#f6f2e9]/75 rounded-lg px-1.5 py-1"
+                          >
+                            <span className="w-4 h-4 rounded-full bg-[#1e5641]/14 text-[#1e5641] font-instrument text-[9.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                              {idx + 1}
+                            </span>
+                            <span className="flex-1 leading-snug">
+                              {st.instruction}
+                              {st.road && st.road !== '无名道路' && (
+                                <span className="ml-1 text-[10px] text-[#5f6862] bg-[#f6f2e9] px-1.5 rounded">
+                                  {st.road}
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-instrument text-[10px] text-[#5f6862] shrink-0 text-right leading-tight">
+                              {formatDistance(st.distanceM)}
+                              {st.durationS >= 60 && (
+                                <div className="text-[9.5px] text-[#8c928c]">
+                                  约{Math.round(st.durationS / 60)}分
+                                </div>
+                              )}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-[#d95d39] px-1.5 pt-0.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#d95d39] shrink-0" />
+                    <span className="truncate">终点：{preview.destination.name}</span>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

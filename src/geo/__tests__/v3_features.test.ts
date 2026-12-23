@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractPoiSubjectName, findMatchingSavedPoi, simplifyGateLabel } from '../poiMatch';
-import { dedupeDrivingOptions } from '../../services/amap';
+import { dedupeDrivingOptions, summarizeOptionViaRoads } from '../../services/amap';
 import {
   clearBrowseTileCache,
   getPermanentTileBlobSize,
@@ -250,5 +250,16 @@ describe('v3 features regression & unit tests', () => {
     expect(out).toHaveLength(2);
     expect(out[0].label).toBe('推荐路线');
     expect(out[1].label).toContain('路程更短');
+  });
+
+  it('summarizes top via roads cleanly while ignoring unnamed roads', () => {
+    const summary = summarizeOptionViaRoads([
+      { instruction: '直行', road: '无名道路', distanceM: 900, durationS: 60 },
+      { instruction: '直行', road: '广州大道中', distanceM: 3200, durationS: 240 },
+      { instruction: '右转', road: '阅江西路/滨江路', distanceM: 1800, durationS: 160 },
+      { instruction: '左转', road: '广州大道中', distanceM: 1100, durationS: 90 },
+      { instruction: '到达', road: '晴波路', distanceM: 600, durationS: 50 },
+    ]);
+    expect(summary).toBe('经 广州大道中、阅江西路、晴波路');
   });
 });
